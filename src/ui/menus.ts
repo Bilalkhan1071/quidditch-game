@@ -52,9 +52,9 @@ export class Menus {
     const s = this.settings;
     return el('section', { className: 'panel' },
       el('h1', {}, 'Quidditch'),
-      el('p', { className: 'lead' }, 'Chasers and Keepers take the pitch. Ten points a goal, no clock.'),
+      el('p', { className: 'lead' }, 'Ten points a goal, two Bludgers loose, no clock.'),
       this.choice('Team', TEAMS.map((t, i) => ({ value: i as TeamId, label: t.name })), s.team, (v) => (s.team = v)),
-      this.choice('Position', [{ value: 'chaser', label: 'Chaser' }, { value: 'keeper', label: 'Keeper' }] as const, s.role, (v) => (s.role = v)),
+      this.choice('Position', [{ value: 'chaser', label: 'Chaser' }, { value: 'beater', label: 'Beater' }, { value: 'keeper', label: 'Keeper' }] as const, s.role, (v) => (s.role = v)),
       this.choice('Difficulty', [{ value: 'easy', label: 'Easy' }, { value: 'normal', label: 'Normal' }, { value: 'hard', label: 'Hard' }] as const, s.difficulty, (v) => (s.difficulty = v)),
       this.choice('Pitch size', CONFIG.pitch.scaleOptions.map((v) => ({ value: v as number, label: `${v}×` })), s.pitchScale, (v) => {
         s.pitchScale = v;

@@ -1,17 +1,17 @@
 import * as THREE from 'three';
 import { CONFIG, TEAMS } from '../config';
 import { Controls } from '../input/controls';
+import { createBludgerView, createQuaffleView, type BallView } from '../render/ballView';
 import { ChaseCamera } from '../render/chaseCamera';
 import { PitchView } from '../render/pitchView';
-import { QuaffleView } from '../render/quaffleView';
 import { RiderView } from '../render/riderView';
 import { Stage } from '../render/stage';
 import { Wind } from '../render/wind';
-import { aimOrigin } from '../sim/actions';
+import { aimOrigin, cancelActions } from '../sim/actions';
 import { Brain } from '../sim/ai/brain';
-import type { Rider, RiderCommand, Role, World } from '../sim/types';
-import { length, sub } from '../sim/vec3';
-import { cancelActions, createWorld, idle, stepWorld } from '../sim/world';
+import type { Bludger, Rider, RiderCommand, Role, World } from '../sim/types';
+import { length, sub, type Vec3 } from '../sim/vec3';
+import { createWorld, idle, stepWorld } from '../sim/world';
 import { Hud } from '../ui/hud';
 import { Menus } from '../ui/menus';
 import { FixedStep } from './fixedStep';
@@ -34,12 +34,15 @@ export class App {
   private world!: World;
   private brain!: Brain;
   private pitchView!: PitchView;
-  private quaffle!: QuaffleView;
+  private quaffle!: BallView;
+  private bludgers: BallView[] = [];
   private riders: RiderView[] = [];
   /** Which rider the player controls. */
   private me = 0;
   private command: RiderCommand = idle();
   private locked = false;
+  /** The Bludger a locked Beater is watching. */
+  private watched: Bludger | null = null;
   private lastFrame = 0;
   /** Seconds of animation time; stands still while paused. */
   private time = 0;
@@ -76,7 +79,7 @@ export class App {
   private resetWorld(): void {
     const { team, role, difficulty, pitchScale } = this.settings;
     const newPitch = this.world?.pitch.scale !== pitchScale;
-    this.world = createWorld(pitchScale, Math.floor(Math.random() * 2 ** 31));
+    this.world = createWorld(pitchScale, Math.floor(Math.random() * 2 ** 31), CONFIG.bludger.pace[difficulty]);
     if (newPitch) {
       this.pitchView?.dispose();
       this.pitchView = new PitchView(this.world.pitch);
@@ -89,10 +92,13 @@ export class App {
     for (const view of this.riders) view.dispose();
     this.riders = this.world.riders.map((r) => new RiderView(TEAMS[r.team], r));
     this.quaffle?.dispose();
-    this.quaffle = new QuaffleView(this.world.quaffle.pos);
-    this.stage.scene.add(this.quaffle.root, ...this.riders.map((v) => v.root));
+    this.quaffle = createQuaffleView(this.world.quaffle.pos);
+    for (const view of this.bludgers) view.dispose();
+    this.bludgers = this.world.bludgers.map((b) => createBludgerView(b.pos));
+    this.stage.scene.add(this.quaffle.root, ...this.bludgers.map((v) => v.root), ...this.riders.map((v) => v.root));
 
     this.locked = false;
+    this.watched = null;
     this.hud.reset();
     // Start as the middle Chaser, who lines up closest to the Quaffle.
     const slot = role === 'chaser' ? 1 : 0;
@@ -109,7 +115,7 @@ export class App {
     this.command = idle(r.flight.yaw, r.flight.pitch);
   }
 
-  /** Switch position. Pressing Chaser again moves to the next Chaser. */
+  /** Switch position. Pressing the same position again moves to the next player in it. */
   private switchTo(role: Role): void {
     const now = this.world.riders[this.me];
     const options = this.world.riders.filter((r) => r.team === now.team && r.role === role);
@@ -120,6 +126,18 @@ export class App {
     }
     const toBall = (r: Rider) => length(sub(r.flight.pos, this.world.quaffle.pos));
     this.takeControl(options.reduce((a, b) => (toBall(b) < toBall(a) ? b : a)));
+  }
+
+  /** Where the ball for this position is, or null if there is nothing to watch right now. */
+  private lockTarget(me: Rider): Vec3 | null {
+    const { quaffle, bludgers } = this.world;
+    // The lock waits while you carry the Quaffle, so you can aim freely.
+    if (me.role !== 'beater') return quaffle.holder === me.id ? null : quaffle.pos;
+    const away = (b: Bludger) => length(sub(b.pos, me.flight.pos));
+    // Change Bludger only when another is clearly closer, so the view does not flicker.
+    for (const b of bludgers) if (!this.watched || away(b) < away(this.watched) - 8) this.watched = b;
+    // While winding up, let go so the swing can be aimed.
+    return me.act.charging ? null : this.watched?.pos ?? null;
   }
 
   private async play(fresh: boolean): Promise<void> {
@@ -165,6 +183,7 @@ export class App {
       const alpha = this.clock.advance(dt, (step) => this.tick(step));
       for (const view of this.riders) view.update(alpha, this.time, dt);
       this.quaffle.update(alpha);
+      for (const view of this.bludgers) view.update(alpha);
       this.updateCamera(dt);
     }
     this.stage.render(this.camera.camera, dt);
@@ -175,6 +194,7 @@ export class App {
     if (playing) {
       if (this.controls.tapped('lockCamera')) this.locked = !this.locked;
       if (this.controls.tapped('playChaser')) this.switchTo('chaser');
+      else if (this.controls.tapped('playBeater')) this.switchTo('beater');
       else if (this.controls.tapped('playKeeper')) this.switchTo('keeper');
     }
     // Behind the menu, AI plays both sides as an exhibition.
@@ -184,14 +204,15 @@ export class App {
       commands.set(this.me, this.command);
     }
     stepWorld(this.world, commands, dt);
-    const { riders, quaffle, events } = this.world;
+    const { riders, quaffle, bludgers, events } = this.world;
     for (const r of riders) this.riders[r.id].capture(r, quaffle.holder === r.id);
     this.quaffle.capture(quaffle.pos);
+    bludgers.forEach((b, i) => this.bludgers[i].capture(b.pos));
     if (playing) this.hud.announce(events, this.world, riders[this.me]);
   }
 
   private updateCamera(dt: number): void {
-    const { pitch, riders, quaffle } = this.world;
+    const { pitch, riders } = this.world;
     const me = riders[this.me];
     const at = this.riders[this.me].root.position;
     const camera = this.camera.camera;
@@ -203,19 +224,20 @@ export class App {
       this.pitchView.update({ x: 0, y: -1000, z: 0 });
       return;
     }
-    // The lock waits while you carry the Quaffle, so you can aim freely.
-    if (this.locked && quaffle.holder !== me.id) {
-      const d = sub(quaffle.pos, aimOrigin(me));
+    const target = this.locked ? this.lockTarget(me) : null;
+    if (target) {
+      const d = sub(target, aimOrigin(me));
       if (length(d) > 2) this.controls.track(Math.atan2(d.z, d.x), Math.atan2(d.y, Math.hypot(d.x, d.z)), dt);
     }
     const { aimYaw, aimPitch } = this.controls;
-    this.camera.follow(at, me.flight, aimYaw, aimPitch, this.controls.isHeld('lookBehind'), pitch, dt);
+    this.camera.follow(at, me, aimYaw, aimPitch, this.controls.isHeld('lookBehind'), pitch, dt);
     camera.updateMatrixWorld();
     this.wind.update(at, me.flight.vel);
     this.stage.follow(camera, at);
     this.pitchView.update(at);
     this.hud.update({
-      world: this.world, me, camera, quaffle: this.quaffle.root.position, locked: this.locked, fps: this.fps,
+      world: this.world, me, camera, quaffle: this.quaffle.root.position,
+      bludgers: this.bludgers.map((v) => v.root.position), locked: this.locked, fps: this.fps,
       command: { ...this.command, aimYaw, aimPitch },
     });
   }

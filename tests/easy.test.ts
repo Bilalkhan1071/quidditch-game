@@ -3,7 +3,7 @@ import { beginnerAttacks } from '../scripts/beginner';
 
 it('Easy lets a beginner keep the Quaffle and score often', () => {
   const r = beginnerAttacks('easy', 60);
-  expect(r.robbed).toBeLessThan(6);
+  expect(r.robbed + r.bludgered).toBeLessThan(12);
   expect(r.goals).toBeGreaterThan(24);
 });
 

@@ -111,6 +111,13 @@ button.waiting { border-color: var(--brass); color: var(--brass); }
 .ball.reserved::before { border-style: dashed; }
 .ball span { position: absolute; top: 17px; left: -2rem; width: 4rem; text-align: center; font-size: 0.95rem; }
 .arrow::before { content: ''; position: absolute; left: -10px; top: -17px; border: 17px solid transparent; border-left: 28px solid #ff6a4d; border-right: 0; filter: drop-shadow(0 0 2px var(--ink)); }
+/* Bludgers are square and dark so they never read as the Quaffle. */
+.ball.bludger::before { border-color: #14181f; border-radius: 3px; transform: rotate(45deg); box-shadow: 0 0 0 2px rgb(253 246 227 / 0.75); }
+.ball.bludger.hunting::before { border-color: #c0261c; }
+.ball.bludger.reach::before { border-color: var(--brass); border-width: 6px; }
+.arrow.bludger::before { border-left-color: #14181f; filter: drop-shadow(0 0 2px var(--chalk)); }
+.arrow.bludger.hunting::before { border-left-color: #c0261c; }
+.warning.danger { color: #fff; width: auto; left: 50%; transform: translateX(-50%); padding: 0.2rem 1rem; background: #a8201a; border-radius: 4px; white-space: nowrap; }
 .mate { font-size: 1.05rem; font-weight: 700; line-height: 1; color: var(--brass); }
 .mate:not([hidden]) { display: block; margin: -1.7rem 0 0 -2.5rem; width: 5rem; text-align: center; }
 .mate::after { content: ''; display: block; width: 0; margin: 2px auto 0; border: 7px solid transparent; border-top-color: var(--brass); border-bottom: 0; }

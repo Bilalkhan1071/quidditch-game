@@ -1,6 +1,6 @@
 # Quidditch
 
-A single-player 3D Quidditch game for desktop browsers. Phase 2 of 5: Chasers and Keepers, the Quaffle, goals and AI. Bludgers, Beaters, the Snitch and Seekers are still to come, so a match runs until you quit.
+A single-player 3D Quidditch game for desktop browsers. Phase 3 of 5: Chasers, Keepers and Beaters, the Quaffle, Bludgers, goals and AI. The Snitch and Seekers are still to come, so a match runs until you quit.
 
 ## Run it
 

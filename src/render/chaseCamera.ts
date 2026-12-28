@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../config';
-import type { FlightState } from '../sim/flight';
+import type { Rider } from '../sim/types';
 import type { Pitch } from '../sim/pitch';
 import { blend, clamp, directionFrom } from '../sim/vec3';
 
@@ -11,7 +11,7 @@ export class ChaseCamera {
   private speedShare = 0;
   private roll = 0;
 
-  follow(target: THREE.Vector3, flight: FlightState, aimYaw: number, aimPitch: number, behind: boolean, pitch: Pitch, dt: number): void {
+  follow(target: THREE.Vector3, { flight, stunLeft }: Rider, aimYaw: number, aimPitch: number, behind: boolean, pitch: Pitch, dt: number): void {
     const c = CONFIG.camera;
     const f = CONFIG.flight;
     const speed = Math.hypot(flight.vel.x, flight.vel.y, flight.vel.z);
@@ -33,7 +33,9 @@ export class ChaseCamera {
 
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(p.x + look.x, p.y + look.y, p.z + look.z);
-    this.camera.rotateZ(behind ? this.roll : -this.roll);
+    // A Bludger hit rocks the view, settling as control returns.
+    const rock = Math.sin(stunLeft * 16) * stunLeft * c.stunRock;
+    this.camera.rotateZ((behind ? this.roll : -this.roll) + rock);
     this.setFov(c.fov + (c.boostFov - c.fov) * this.speedShare);
   }
 

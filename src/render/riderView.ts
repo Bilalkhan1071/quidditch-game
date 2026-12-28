@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG, type TeamInfo } from '../config';
-import { dodgeRoll, speedOf, type FlightState } from '../sim/flight';
+import { dodgeRoll, speedOf } from '../sim/flight';
 import type { Rider } from '../sim/types';
 import { blend, wrapAngle } from '../sim/vec3';
 import { paint } from './pitchView';
@@ -11,17 +11,24 @@ interface Pose {
   yaw: number; pitch: number; roll: number; sloth: number; speed: number;
 }
 
-const poseOf = (f: FlightState): Pose => ({
-  x: f.pos.x, y: f.pos.y, z: f.pos.z,
-  yaw: f.yaw, pitch: f.pitch, roll: f.bank + dodgeRoll(f), sloth: f.sloth, speed: speedOf(f),
-});
+/** A stunned rider tumbles, slowing to upright as they recover. */
+const tumble = (r: Rider): number => r.stunLeft * r.stunLeft * 7;
 
-type ArmPose = 'steer' | 'wind' | 'reach' | 'carry' | 'star';
+const poseOf = (r: Rider): Pose => {
+  const f = r.flight;
+  return {
+    x: f.pos.x, y: f.pos.y, z: f.pos.z,
+    yaw: f.yaw, pitch: f.pitch, roll: f.bank + dodgeRoll(f) + tumble(r), sloth: f.sloth, speed: speedOf(f),
+  };
+};
+
+type ArmPose = 'steer' | 'wind' | 'swing' | 'reach' | 'carry' | 'star';
 
 /** Which way each arm points from the shoulder: x forward, y up, z outward. */
 const ARM: Record<ArmPose, [right: number[], left: number[]]> = {
   steer: [[0.58, -0.58, -0.17], [0.58, -0.58, -0.17]],
   wind: [[-0.6, 0.65, 0.35], [0.58, -0.58, -0.17]],
+  swing: [[0.9, 0.05, -0.35], [0.58, -0.58, -0.17]],
   reach: [[0.8, 0.35, 0.1], [0.58, -0.58, -0.17]],
   carry: [[0.35, -0.45, 0.35], [0.58, -0.58, -0.17]],
   star: [[0.05, 0.25, 1], [0.05, 0.25, 1]],
@@ -30,6 +37,7 @@ const ARM: Record<ArmPose, [right: number[], left: number[]]> = {
 const armPose = (r: Rider, holding: boolean): ArmPose =>
   r.act.starfishLeft > 0 ? 'star'
     : r.act.diveLeft > 0 || r.act.reachLeft > 0 ? 'reach'
+      : r.act.swingLeft > 0 || r.act.swingCooldown > CONFIG.bludger.swingCooldown - 0.25 ? 'swing'
       : r.act.charging ? 'wind' : holding ? 'carry' : 'steer';
 
 /** One rider and broom. The model faces +x to match the simulation. */
@@ -60,7 +68,7 @@ export class RiderView {
     for (const side of [1, -1] as const) {
       const pivot = new THREE.Group();
       pivot.position.set(0.08, 0.64, side * 0.21);
-      const arm = new THREE.Mesh(armGeometry(shirt, trim), material);
+      const arm = new THREE.Mesh(armGeometry(shirt, trim, rider.role === 'beater' && side === 1), material);
       arm.castShadow = true;
       pivot.add(arm);
       pivot.quaternion.copy(armTurn('steer', side));
@@ -69,13 +77,13 @@ export class RiderView {
     }
     this.root.add(broom, this.body);
     this.root.rotation.order = 'YZX';
-    this.previous = this.current = poseOf(rider.flight);
+    this.previous = this.current = poseOf(rider);
   }
 
   /** Remember the latest simulated pose. Call once after every tick. */
   capture(rider: Rider, holding: boolean): void {
     this.previous = this.current;
-    this.current = poseOf(rider.flight);
+    this.current = poseOf(rider);
     this.pose = armPose(rider, holding);
   }
 
@@ -153,12 +161,14 @@ function armTurn(pose: ArmPose, side: 1 | -1): THREE.Quaternion {
 }
 
 /** An arm that points straight up from its shoulder, so posing it is a single rotation. */
-function armGeometry(shirt: number, trim: number): THREE.BufferGeometry {
+function armGeometry(shirt: number, trim: number, bat: boolean): THREE.BufferGeometry {
   const parts = [
     limb([0, 0, 0], [0, 0.4, 0], 0.085, 0.072, shirt),
     limb([0, 0.38, 0], [0, 0.76, 0], 0.075, 0.055, trim),
     paint(new THREE.IcosahedronGeometry(0.075, 0).translate(0, 0.8, 0), 0x4a3020),
   ];
+  // A Beater's bat carries on from the hand.
+  if (bat) parts.push(limb([0, 0.78, 0], [0, 1.0, 0], 0.035, 0.045, 0x8a5a2e), limb([0, 1.0, 0], [0, 1.6, 0], 0.05, 0.1, 0xa9713c));
   return mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)));
 }
 

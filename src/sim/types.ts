@@ -3,7 +3,7 @@ import type { Pitch, TeamId } from './pitch';
 import type { Rng } from './rng';
 import type { Vec3 } from './vec3';
 
-export type Role = 'chaser' | 'keeper';
+export type Role = 'chaser' | 'beater' | 'keeper';
 
 /** One tick of intent. People and AI produce exactly the same thing. */
 export interface RiderCommand extends FlightCommand {
@@ -34,6 +34,14 @@ export interface ActionState {
   starfishCooldown: number;
   /** Time until this rider may touch the Quaffle again. */
   noCatch: number;
+  /** Beater's swing in progress, and how and where it was aimed. */
+  swingLeft: number;
+  swingCooldown: number;
+  swingPower: number;
+  swingBack: boolean;
+  swingYaw: number;
+  swingPitch: number;
+  guardCooldown: number;
 }
 
 export interface Rider {
@@ -44,6 +52,29 @@ export interface Rider {
   slot: number;
   flight: FlightState;
   act: ActionState;
+  /** Out of control after a Bludger, then safe from another for a while. */
+  stunLeft: number;
+  stunSafe: number;
+}
+
+export interface Bludger {
+  pos: Vec3;
+  vel: Vec3;
+  /** Rider being hunted, reviewed every so often. */
+  target: number | null;
+  retarget: number;
+  /** Height above the target's broom it is aiming for. */
+  trackY: number;
+  /** Flying freely after a Beater's hit: who hit it, and at whom. */
+  struckLeft: number;
+  struckBy: number | null;
+  prey: number | null;
+  /** Hit by both Beaters together. */
+  double: boolean;
+  /** Dazed after hitting someone. */
+  restLeft: number;
+  /** A Beater drawing it away from a teammate. */
+  lure: { rider: number; left: number } | null;
 }
 
 export type ThrowKind = 'shot' | 'pass' | 'reverse' | 'ploy';
@@ -78,6 +109,9 @@ export type GameEvent =
   | { type: 'restart'; team: TeamId }
   | { type: 'out'; to: TeamId; carried: boolean }
   | { type: 'throw'; kind: ThrowKind; rider: number }
+  | { type: 'bat'; rider: number; back: boolean; double: boolean; clean: boolean }
+  | { type: 'knock'; rider: number; by: number | null }
+  | { type: 'guard'; rider: number; mate: number }
   | { type: 'catch' | 'steal' | 'save' | 'punch' | 'fake' | 'barge' | 'dive'; rider: number };
 
 /** Everything the simulation knows. Rendering reads this and never writes it. */
@@ -91,6 +125,8 @@ export interface World {
   conceded: TeamId | null;
   riders: Rider[];
   quaffle: Quaffle;
+  bludgers: Bludger[];
+  bludgerPace: number;
   /** What happened during the latest tick. */
   events: GameEvent[];
   rng: Rng;

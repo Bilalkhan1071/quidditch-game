@@ -10,6 +10,7 @@ export const createActions = (): ActionState => ({
   mainWas: false, secondaryWas: false, charging: false, charge: 0, fakeCooldown: 0,
   reachLeft: 0, reachCooldown: 0, stealTried: false, bargeLeft: 0, bargeCooldown: 0,
   diveLeft: 0, diveCooldown: 0, starfishLeft: 0, starfishCooldown: 0, noCatch: 0,
+  swingLeft: 0, swingCooldown: 0, swingPower: 0, swingBack: false, swingYaw: 0, swingPitch: 0, guardCooldown: 0,
 });
 
 /** Start of the aim ray: the player's reticle and AI aim both use it. */
@@ -26,7 +27,8 @@ export function stepActions(w: World, r: Rider, cmd: RiderCommand, dt: number): 
   a.mainWas = cmd.main;
   a.secondaryWas = cmd.secondary;
   for (const k of ['fakeCooldown', 'reachLeft', 'reachCooldown', 'bargeLeft', 'bargeCooldown', 'diveLeft',
-    'diveCooldown', 'starfishLeft', 'starfishCooldown', 'noCatch'] as const) a[k] = Math.max(0, a[k] - dt);
+    'diveCooldown', 'starfishLeft', 'starfishCooldown', 'noCatch',
+    'swingLeft', 'swingCooldown', 'guardCooldown'] as const) a[k] = Math.max(0, a[k] - dt);
 
   if (w.phase !== 'play') {
     a.charging = false;
@@ -34,6 +36,10 @@ export function stepActions(w: World, r: Rider, cmd: RiderCommand, dt: number): 
     return;
   }
 
+  if (r.role === 'beater') {
+    beat(w, r, cmd, dt, pressMain, releaseMain, pressSecondary);
+    return;
+  }
   if (holds(w, r)) {
     a.starfishLeft = 0;
     if (a.charging) {
@@ -65,6 +71,69 @@ export function stepActions(w: World, r: Rider, cmd: RiderCommand, dt: number): 
   }
   if (a.reachLeft > 0 && !a.stealTried) trySteal(w, r);
   if (pressSecondary && a.bargeCooldown === 0) barge(w, r);
+}
+
+function beat(
+  w: World, r: Rider, cmd: RiderCommand, dt: number, pressMain: boolean, releaseMain: boolean, pressSecondary: boolean,
+): void {
+  const a = r.act;
+  if (a.charging) {
+    a.charge = Math.min(1, a.charge + dt / CONFIG.bludger.windUp);
+    if (releaseMain) swing(r, cmd, a.charge, cmd.behind);
+  } else if (pressMain && a.swingCooldown === 0) {
+    a.charging = true;
+    a.charge = 0;
+  }
+  if (!pressSecondary) return;
+  const near = w.bludgers.some((b) => length(sub(b.pos, r.flight.pos)) < CONFIG.bludger.backbeatRange);
+  if (near && a.swingCooldown === 0) swing(r, cmd, Math.max(CONFIG.bludger.backbeatPower, a.charging ? a.charge : 0), true);
+  else if (!near && a.guardCooldown === 0) guard(w, r, cmd);
+}
+
+function swing(r: Rider, cmd: RiderCommand, power: number, back: boolean): void {
+  Object.assign(r.act, {
+    charging: false, swingLeft: CONFIG.bludger.swingTime, swingCooldown: CONFIG.bludger.swingCooldown,
+    swingPower: power, swingBack: back, swingYaw: cmd.aimYaw, swingPitch: cmd.aimPitch,
+  });
+}
+
+/** The teammate a Beater would defend: the one a Bludger is after, or else the one being aimed at. */
+export function chooseWard(w: World, r: Rider, cmd: RiderCommand): Rider | null {
+  const look = directionFrom(cmd.aimYaw, cmd.aimPitch);
+  let best: Rider | null = null;
+  let bestScore = Infinity;
+  for (const m of w.riders) {
+    if (m.team !== r.team || m.id === r.id) continue;
+    const d = sub(m.flight.pos, r.flight.pos);
+    const distance = length(d);
+    if (distance > CONFIG.bludger.guardRange) continue;
+    const hunted = w.bludgers.some((b) => b.target === m.id && b.struckLeft === 0 && b.restLeft === 0);
+    const score = Math.acos(clamp(dot(d, look) / Math.max(0.1, distance), -1, 1)) - (hunted ? 4 : 0);
+    if (score < bestScore) {
+      best = m;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/** Defend a teammate: draw the Bludgers hunting them to yourself, where your bat is. */
+function guard(w: World, r: Rider, cmd: RiderCommand): void {
+  const mate = chooseWard(w, r, cmd);
+  if (!mate) return;
+  r.act.guardCooldown = CONFIG.bludger.guardCooldown;
+  for (const b of w.bludgers) {
+    if (b.target !== mate.id || b.struckLeft > 0) continue;
+    b.lure = { rider: r.id, left: CONFIG.bludger.guardTime };
+    b.retarget = 0;
+  }
+  w.events.push({ type: 'guard', rider: r.id, mate: mate.id });
+}
+
+/** Stop a rider's half-finished actions, for example when control passes to someone else. */
+export function cancelActions(r: Rider): void {
+  r.act.charging = false;
+  r.act.mainWas = r.act.secondaryWas = false;
 }
 
 function release(w: World, r: Rider, kind: ThrowKind, vel: Vec3, receiver: number | null): void {
@@ -122,7 +191,7 @@ function fakeShot(w: World, r: Rider): void {
 
 /** The teammate and kind of pass this command would produce right now. */
 export function choosePass(w: World, r: Rider, cmd: RiderCommand): { mate: Rider; kind: ThrowKind } | null {
-  const mates = w.riders.filter((m) => m.team === r.team && m.id !== r.id);
+  const mates = w.riders.filter((m) => m.team === r.team && m.id !== r.id && m.role !== 'beater');
 
   // Porskoff Ploy: while climbing, drop it to the teammate most directly below.
   if (cmd.climb > 0) {

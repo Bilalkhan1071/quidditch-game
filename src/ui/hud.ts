@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { CONFIG, TEAMS } from '../config';
 import type { Settings } from '../game/settings';
 import { keyName, type Action } from '../input/bindings';
-import { choosePass, holds } from '../sim/actions';
+import { choosePass, chooseWard, holds } from '../sim/actions';
+import { chooseVictim } from '../sim/bludger';
 import { distanceOutside } from '../sim/pitch';
 import type { GameEvent, Rider, RiderCommand, World } from '../sim/types';
 import type { Vec3 } from '../sim/vec3';
@@ -15,9 +16,27 @@ export interface HudFrame {
   camera: THREE.PerspectiveCamera;
   /** Drawn position of the Quaffle, which is smoother than the simulated one. */
   quaffle: THREE.Vector3;
+  bludgers: readonly THREE.Vector3[];
   locked: boolean;
   fps: number;
 }
+
+const roleName = (r: Rider): string =>
+  r.role === 'keeper' ? 'Keeper' : `${r.role === 'chaser' ? 'Chaser' : 'Beater'} ${r.slot + 1}`;
+
+const distanceTo = (r: Rider, p: Vec3): number =>
+  Math.hypot(p.x - r.flight.pos.x, p.y - r.flight.pos.y, p.z - r.flight.pos.z);
+
+/** A ring around a ball in view, or an arrow at the screen edge when it is not. */
+interface Marker {
+  ring: HTMLElement;
+  arrow: HTMLElement;
+}
+
+const createMarker = (kind: string): Marker => ({
+  ring: el('div', { className: `ball ${kind}` }, el('span')),
+  arrow: el('div', { className: `arrow ${kind}` }),
+});
 
 /** In-match display. Reads the simulation, never changes it. */
 export class Hud {
@@ -33,8 +52,8 @@ export class Hud {
   private readonly warning = el('p', { className: 'warning' });
   private readonly hint = el('div', { className: 'hint-keys' });
   private readonly position = el('p', { className: 'position' });
-  private readonly ball = el('div', { className: 'ball' }, el('span'));
-  private readonly arrow = el('div', { className: 'arrow' });
+  private readonly ball = createMarker('quaffle');
+  private readonly bludgers = Array.from({ length: CONFIG.bludger.count }, () => createMarker('bludger'));
   private readonly mate = el('div', { className: 'mate' });
   private readonly debug = el('p', { className: 'debug' });
   private bannerUntil = 0;
@@ -48,7 +67,7 @@ export class Hud {
     };
     this.banner.setAttribute('role', 'status');
     this.root = el('div', { className: 'hud', hidden: true },
-      this.mate, this.ball, this.arrow,
+      this.mate, ...[this.ball, ...this.bludgers].flatMap((m) => [m.ring, m.arrow]),
       el('div', { className: 'reticle' }), this.powerMeter,
       el('div', { className: 'board' }, side(0), side(1), this.holder),
       this.banner, this.warning,
@@ -81,6 +100,14 @@ export class Hud {
       else if (e.type === 'steal') {
         const by = w.riders[e.rider];
         this.say(w, by.id === me.id ? 'You stole the Quaffle!' : by.team === me.team ? 'Your team stole the Quaffle' : 'Quaffle stolen', 1.4);
+      } else if (e.type === 'knock') {
+        const by = e.by === null ? null : w.riders[e.by];
+        if (e.rider === me.id) this.say(w, 'A Bludger hit you!', 1.4);
+        else if (by?.id === me.id) this.say(w, `You hit ${w.riders[e.rider].team === me.team ? 'your own' : 'their'} ${roleName(w.riders[e.rider])}!`, 1.6);
+      } else if (e.type === 'bat' && (e.rider === me.id || (e.double && w.riders[e.rider].team === me.team && me.role === 'beater'))) {
+        this.say(w, e.double ? 'Dopplebeater Defence!' : e.back ? 'Bludger Backbeat!' : e.clean ? 'Clean hit!' : 'Bludger hit', 1.2);
+      } else if (e.type === 'guard' && e.rider === me.id) {
+        this.say(w, `Defending your ${roleName(w.riders[e.mate])}`, 1.3);
       } else if (e.type === 'fake' && e.rider === me.id) this.say(w, 'Fake shot', 0.9);
       else if (e.type === 'barge' && e.rider === me.id) this.say(w, 'Shoulder barge!', 0.9);
       else if (e.type === 'throw' && e.rider === me.id && e.kind === 'reverse') this.say(w, 'Reverse Pass', 1.2);
@@ -88,12 +115,12 @@ export class Hud {
     }
   }
 
-  update({ world: w, me, command, camera, quaffle, locked, fps }: HudFrame): void {
+  update({ world: w, me, command, camera, quaffle, bludgers, locked, fps }: HudFrame): void {
     const q = w.quaffle;
     const mine = holds(w, me);
     this.scores.forEach((s, i) => setText(s, String(w.score[i])));
     setText(this.holder, this.holderText(w, me));
-    setText(this.position, `${me.role === 'keeper' ? 'Keeper' : `Chaser ${me.slot + 1}`}${locked ? (mine ? ', camera lock waiting' : ', camera locked') : ''}`);
+    setText(this.position, `${roleName(me)}${locked ? (mine ? ', camera lock waiting' : ', camera locked') : ''}`);
 
     const f = me.flight;
     this.stamina.style.transform = `scaleX(${f.stamina})`;
@@ -105,16 +132,20 @@ export class Hud {
     const counting = w.phase === 'kickoff';
     this.banner.classList.toggle('count', counting);
     setText(this.banner, counting ? String(Math.ceil(w.phaseLeft)) : w.time < this.bannerUntil ? this.message : '');
-    setText(this.warning, distanceOutside(w.pitch, f.pos) > 0 ? 'You are out of bounds'
+    const danger = this.markBludgers(w, me, camera, bludgers);
+    this.warning.classList.toggle('danger', danger !== '' && me.stunLeft === 0);
+    setText(this.warning, me.stunLeft > 0 ? 'Out of control' : danger ? danger
+      : distanceOutside(w.pitch, f.pos) > 0 ? 'You are out of bounds'
       : f.pos.y > CONFIG.pitch.softCeiling ? 'Too high: the broom won’t climb much further' : '');
 
-    this.markBall(camera, quaffle, mine);
+    this.mark(this.ball, camera, quaffle, !mine);
     const choice = mine && !me.act.charging && w.phase === 'play' ? choosePass(w, me, command) : null;
-    this.markMate(camera, choice && choice.mate.flight.pos, choice?.kind);
+    if (me.role === 'beater') this.markBeater(w, me, command, camera);
+    else this.markMate(camera, choice && choice.mate.flight.pos, choice?.kind === 'ploy' ? 'Drop' : choice?.kind === 'reverse' ? 'Reverse' : 'Pass');
     this.updateHint(w, me, mine, command);
     if (this.showDebug) setText(this.debug, `${Math.round(fps)} fps, ${Math.round(Math.hypot(f.vel.x, f.vel.y, f.vel.z) * 3.6)} km/h`);
     // The marker waits quietly while the Quaffle is being awarded to someone.
-    this.ball.classList.toggle('reserved', q.reserved !== null);
+    this.ball.ring.classList.toggle('reserved', q.reserved !== null);
   }
 
   private message = '';
@@ -131,8 +162,7 @@ export class Hud {
     if (q.holder === null) return q.receiver === me.id ? 'Quaffle: coming to you!' : 'Quaffle: loose';
     if (q.holder === me.id) return 'Quaffle: you';
     const r = w.riders[q.holder];
-    const who = r.role === 'keeper' ? 'Keeper' : `Chaser ${r.slot + 1}`;
-    return `Quaffle: ${r.team === me.team ? 'your' : 'their'} ${who}`;
+    return `Quaffle: ${r.team === me.team ? 'your' : 'their'} ${roleName(r)}`;
   }
 
   /** Screen position in pixels, and whether the point is actually in view. */
@@ -151,14 +181,48 @@ export class Hud {
     return { x: (x + 1) * 0.5 * innerWidth, y: (1 - y) * 0.5 * innerHeight, visible };
   }
 
-  private markBall(camera: THREE.PerspectiveCamera, p: THREE.Vector3, mine: boolean): void {
+  /** Mark the Bludgers that matter, and return a warning if one is coming for the player. */
+  private markBludgers(w: World, me: Rider, camera: THREE.PerspectiveCamera, at: readonly THREE.Vector3[]): string {
+    const beater = me.role === 'beater';
+    let danger = false;
+    w.bludgers.forEach((b, i) => {
+      const distance = distanceTo(me, b.pos);
+      const after = b.struckLeft > 0 ? b.prey : b.target;
+      const hunting = b.restLeft === 0 && after === me.id && distance < CONFIG.bludger.warnRange && w.phase === 'play';
+      danger ||= hunting && !beater;
+      // Beaters need to find both; everyone else only needs to know about danger.
+      this.mark(this.bludgers[i], camera, at[i], beater || hunting || distance < 20);
+      const { ring, arrow } = this.bludgers[i];
+      ring.classList.toggle('hunting', hunting);
+      arrow.classList.toggle('hunting', hunting);
+      ring.classList.toggle('reach', beater && distance < CONFIG.bludger.swingReach);
+    });
+    if (!danger) return '';
+    const key = (a: Action) => keyName(this.settings.bindings[a]);
+    return `Bludger! Roll with ${key('dodgeLeft')} or ${key('dodgeRight')}, or hold ${key('sloth')} to hang`;
+  }
+
+  /** Show a Beater who a swing would go for, or who they would defend. */
+  private markBeater(w: World, me: Rider, command: RiderCommand, camera: THREE.PerspectiveCamera): void {
+    const swinging = me.act.charging || this.bludgerNear(w, me);
+    const shown = swinging
+      ? chooseVictim(w, me, command.behind ? command.aimYaw + Math.PI : command.aimYaw, command.behind ? 0 : command.aimPitch)
+      : chooseWard(w, me, command);
+    this.markMate(camera, shown && shown.flight.pos, swinging ? 'Target' : 'Defend');
+  }
+
+  private bludgerNear(w: World, me: Rider): boolean {
+    return w.bludgers.some((b) => distanceTo(me, b.pos) < CONFIG.bludger.backbeatRange);
+  }
+
+  private mark({ ring, arrow }: Marker, camera: THREE.PerspectiveCamera, p: THREE.Vector3, wanted: boolean): void {
     const at = this.project(camera, p);
-    this.ball.hidden = mine || !at.visible;
-    this.arrow.hidden = mine || at.visible;
-    if (mine) return;
+    ring.hidden = !wanted || !at.visible;
+    arrow.hidden = !wanted || at.visible;
+    if (!wanted) return;
     if (at.visible) {
-      this.ball.style.transform = `translate(${at.x}px, ${at.y}px)`;
-      setText(this.ball.firstElementChild!, `${Math.round(camera.position.distanceTo(p))} m`);
+      ring.style.transform = `translate(${at.x}px, ${at.y}px)`;
+      setText(ring.firstElementChild!, `${Math.round(camera.position.distanceTo(p))} m`);
       return;
     }
     const dx = at.x - innerWidth / 2;
@@ -166,20 +230,23 @@ export class Hud {
     // Leave extra room at the top so the scoreboard never covers the arrow.
     const room = innerHeight / 2 - (dy < 0 ? 140 : 60);
     const k = Math.min((innerWidth / 2 - 60) / Math.max(1, Math.abs(dx)), room / Math.max(1, Math.abs(dy)));
-    this.arrow.style.transform = `translate(${innerWidth / 2 + dx * k}px, ${innerHeight / 2 + dy * k}px) rotate(${Math.atan2(dy, dx)}rad)`;
+    arrow.style.transform = `translate(${innerWidth / 2 + dx * k}px, ${innerHeight / 2 + dy * k}px) rotate(${Math.atan2(dy, dx)}rad)`;
   }
 
-  private markMate(camera: THREE.PerspectiveCamera, pos: Vec3 | null, kind?: string): void {
+  private markMate(camera: THREE.PerspectiveCamera, pos: Vec3 | null, label: string): void {
     const at = pos && this.project(camera, { x: pos.x, y: pos.y + 1.6, z: pos.z });
     this.mate.hidden = !at?.visible;
     if (!at?.visible) return;
     this.mate.style.transform = `translate(${at.x}px, ${at.y}px)`;
-    setText(this.mate, kind === 'ploy' ? 'Drop' : kind === 'reverse' ? 'Reverse' : 'Pass');
+    setText(this.mate, label);
   }
 
   /** What the two mouse buttons do right now, using the player's own keys. */
   private updateHint(w: World, me: Rider, mine: boolean, command: RiderCommand): void {
-    const lines: [Action, string][] = me.act.charging
+    const lines: [Action, string][] = me.role === 'beater'
+      ? [['main', me.act.charging ? 'Release to swing' : 'Hold, then release to swing'],
+        ['secondary', this.bludgerNear(w, me) ? 'Bludger Backbeat' : 'Defend a teammate']]
+      : me.act.charging
       ? [['main', 'Release to throw'], ['secondary', 'Fake the shot']]
       : mine
         ? [['main', me.role === 'keeper' ? 'Hold for a long throw' : 'Hold to shoot'],

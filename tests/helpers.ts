@@ -6,10 +6,11 @@ import { createWorld, idle, stepWorld } from '../src/sim/world';
 
 export const DT = 1 / CONFIG.sim.hz;
 
-/** A match already in play, with every rider parked out of the way and the Quaffle loose at the centre. */
+/** A match already in play, with every rider parked out of the way, the Quaffle loose at the centre and no Bludgers. */
 export function openPlay(seed = 1): World {
   const w = createWorld(2, seed);
   w.phase = 'play';
+  w.bludgers = [];
   w.riders.forEach((r, i) => (r.flight.pos = vec3(-40 + i * 12, 4, 40)));
   return w;
 }

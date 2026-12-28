@@ -23,7 +23,7 @@ export function keeperCommand(w: World, r: Rider, m: Mind): RiderCommand {
   if (q.holder === null && mayTake && q.receiver === null && m.seen.holder === null) {
     const { point, time } = interceptQuaffle(r, q);
     const near = inScoringArea(pitch, r.team, point) || q.reserved?.keeperOnly;
-    const rivalTime = Math.min(...w.riders.filter((o) => o.team !== r.team && !q.reserved).map((o) => interceptQuaffle(o, q).time), 9);
+    const rivalTime = Math.min(...w.riders.filter((o) => o.team !== r.team && o.role !== 'beater' && !q.reserved).map((o) => interceptQuaffle(o, q).time), 9);
     if (near && time < rivalTime + 0.3) {
       const cmd = flyTo(w.pitch, r, point, { boost: time > 0.7 });
       cmd.main = !r.act.mainWas && length(sub(q.pos, r.flight.pos)) < CONFIG.actions.diveRadius + 1.5;

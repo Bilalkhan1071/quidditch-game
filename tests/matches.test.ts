@@ -16,6 +16,9 @@ describe('AI-only play', () => {
       expect(m.home + m.away).toBeGreaterThan(20);
       expect(m.home + m.away).toBeLessThan(400);
       expect(m.longestIdle).toBeLessThan(25);
+      // Every side feels the Bludgers, without anyone being hit constantly.
+      expect(m.homeKnocks + m.awayKnocks).toBeGreaterThan(8);
+      expect(m.homeKnocks + m.awayKnocks).toBeLessThan(80);
     }
     const saveShare = sum('saves') / sum('shots');
     expect(saveShare).toBeGreaterThan(0.12);

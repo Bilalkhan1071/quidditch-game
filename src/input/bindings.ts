@@ -1,7 +1,7 @@
 /** Which physical key or mouse button triggers each action. No DOM access, so it can be tested. */
 export const ACTIONS = [
-  { id: 'main', label: 'Main action (hold to shoot)', key: 'Mouse0' },
-  { id: 'secondary', label: 'Secondary action (pass)', key: 'Mouse2' },
+  { id: 'main', label: 'Main action (hold to charge)', key: 'Mouse0' },
+  { id: 'secondary', label: 'Secondary action', key: 'Mouse2' },
   { id: 'accelerate', label: 'Accelerate', key: 'KeyW' },
   { id: 'brake', label: 'Brake to hover', key: 'KeyS' },
   { id: 'strafeLeft', label: 'Strafe left', key: 'KeyA' },
@@ -13,8 +13,9 @@ export const ACTIONS = [
   { id: 'dodgeRight', label: 'Barrel roll right', key: 'KeyE' },
   { id: 'sloth', label: 'Sloth Grip Roll (hold)', key: 'KeyR' },
   { id: 'lookBehind', label: 'Look behind (hold)', key: 'KeyV' },
-  { id: 'lockCamera', label: 'Lock camera on the Quaffle', key: 'KeyF' },
+  { id: 'lockCamera', label: 'Lock camera on your ball', key: 'KeyF' },
   { id: 'playChaser', label: 'Play Chaser (again for the next one)', key: 'Digit1' },
+  { id: 'playBeater', label: 'Play Beater (again for the other one)', key: 'Digit2' },
   { id: 'playKeeper', label: 'Play Keeper', key: 'Digit3' },
 ] as const;
 

@@ -115,7 +115,8 @@ function tryCatch(w: World): boolean {
   const start = Math.floor(w.rng.next() * w.riders.length);
   for (let i = 0; i < w.riders.length; i++) {
     const r = w.riders[(start + i) % w.riders.length];
-    if (r.act.noCatch > 0) continue;
+    // Only Chasers and Keepers may handle the Quaffle.
+    if (r.act.noCatch > 0 || r.role === 'beater') continue;
     if (q.reserved && (r.team !== q.reserved.team || (q.reserved.keeperOnly && r.role !== 'keeper'))) continue;
     const share = length(sub(q.pos, r.flight.pos)) / touchRadius(w, r);
     if (share < bestShare) {

@@ -38,7 +38,7 @@ export function parseSettings(text: string | null): Settings {
     invertY: typeof raw.invertY === 'boolean' ? raw.invertY : d.invertY,
     pitchScale: (CONFIG.pitch.scaleOptions as readonly number[]).includes(scale) ? scale : d.pitchScale,
     team: raw.team === 1 ? 1 : 0,
-    role: raw.role === 'keeper' ? 'keeper' : 'chaser',
+    role: raw.role === 'keeper' || raw.role === 'beater' ? raw.role : 'chaser',
     difficulty: Object.keys(CONFIG.ai.levels).includes(raw.difficulty as string) ? raw.difficulty as Difficulty : d.difficulty,
     bindings: parseBindings(raw.bindings),
   };

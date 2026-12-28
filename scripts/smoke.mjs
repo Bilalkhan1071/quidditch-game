@@ -36,7 +36,7 @@ async function scenario(name, run) {
       const me = g.world.riders[g.me];
       const f = structuredClone(me.flight);
       return { ...f, id: me.id, role: me.role, team: me.team, act: { ...me.act }, holder: g.world.quaffle.holder, thrown: g.world.quaffle.flight,
-        phase: g.world.phase, score: [...g.world.score], locked: g.locked, speed: Math.hypot(f.vel.x, f.vel.y, f.vel.z), mode: g.mode, aim: g.controls.aimYaw, aimPitch: g.controls.aimPitch };
+        phase: g.world.phase, score: [...g.world.score], locked: g.locked, stunLeft: me.stunLeft, speed: Math.hypot(f.vel.x, f.vel.y, f.vel.z), mode: g.mode, aim: g.controls.aimYaw, aimPitch: g.controls.aimPitch };
     }),
     place: (x, y, z, yaw) => page.evaluate(([x, y, z, yaw]) => {
       const g = window.quidditch;
@@ -65,6 +65,7 @@ async function scenario(name, run) {
         g.world.phase = 'play';
         for (const r of g.world.riders) if (r.id !== g.me) r.flight.pos = { x: -60 + r.id * 6, y: 3, z: 45 };
         g.world.quaffle.pos = { x: 0, y: 60, z: -30 };
+        for (const b of g.world.bludgers) Object.assign(b, { pos: { x: -130, y: 3, z: 0 }, restLeft: 1e9 });
       });
     },
     /** Put the Quaffle in the player's hands. */
@@ -85,10 +86,17 @@ async function scenario(name, run) {
   console.log(lines.join('\n'));
 }
 
-const flight = async ({ check, hold, state, shot, takeOff, wait }) => {
+const flight = async ({ page, check, hold, state, shot, takeOff, wait }) => {
   await takeOff();
   await shot('hover');
-  const cruise = await hold('KeyW', 1500);
+  // Wait for the speed itself, not a fixed time, so a busy machine cannot fail this.
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(() => {
+    const v = window.quidditch.world.riders[window.quidditch.me].flight.vel;
+    return Math.hypot(v.x, v.y, v.z) > 22;
+  }, null, { timeout: 5000 }).catch(() => {});
+  const cruise = await state();
+  await page.keyboard.up('KeyW');
   check('W accelerates', cruise.speed > 20, cruise.speed.toFixed(1));
   const boost = await hold('Shift', 1200, () => shot('boost'));
   check('Shift boosts and drains stamina', boost.speed > 30 && boost.stamina < 0.9);
@@ -321,6 +329,69 @@ const keeper = async ({ page, check, state, shot, takeOff, wait, give }) => {
   check('holding left makes a long throw', s.holder === null && s.thrown === 'shot');
 };
 
+const beater = async ({ page, check, state, shot, takeOff, place, wait }) => {
+  await page.getByText('Beater', { exact: true }).click();
+  await takeOff();
+  await place(0, 30, 0, 0);
+  await page.evaluate(() => {
+    const { world } = window.quidditch;
+    const o = world.riders.find((r) => r.team === 1 && r.role === 'chaser');
+    o.flight.pos = { x: 40, y: 31, z: 0 };
+    o.flight.vel = { x: 0, y: 0, z: 0 };
+    // Someone within reach to defend, in view.
+    world.riders.find((r) => r.team === 0 && r.role === 'chaser').flight.pos = { x: 25, y: 31, z: 10 };
+  });
+  await wait(200);
+  check('starts as a Beater', (await state()).role === 'beater');
+  check('the teammate to defend is marked', await page.locator('.mate').isVisible() && (await page.locator('.mate').textContent()) === 'Defend');
+  await page.mouse.down();
+  await wait(400);
+  await page.evaluate(() => {
+    const b = window.quidditch.world.bludgers[0];
+    Object.assign(b, { pos: { x: 22, y: 31, z: 2 }, vel: { x: -20, y: 0, z: 0 }, restLeft: 0, target: window.quidditch.me, retarget: 9 });
+  });
+  await wait(250);
+  await shot('beater');
+  check('the target of the swing is marked', (await page.locator('.mate').textContent()) === 'Target');
+  await page.waitForFunction(() => {
+    const { world, me } = window.quidditch;
+    const p = world.riders[me].flight.pos;
+    const b = world.bludgers[0].pos;
+    return Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z) < 6;
+  }, null, { timeout: 4000 });
+  await page.mouse.up();
+  await page.waitForFunction(() => window.quidditch.world.riders.some((r) => r.team === 1 && r.stunLeft > 0), null, { timeout: 3000 }).catch(() => {});
+  check('a timed hit knocks an opponent', await page.evaluate(() => window.quidditch.world.riders.some((r) => r.team === 1 && r.stunLeft > 0)));
+  await shot('knock');
+  await page.keyboard.press('Digit1');
+  await wait(100);
+  await page.keyboard.press('Digit2');
+  await wait(100);
+  check('2 switches to Beater', (await state()).role === 'beater');
+};
+
+const bludger = async ({ page, check, state, shot, takeOff, place, give, wait }) => {
+  await takeOff();
+  await place(0, 30, 0, 0);
+  await give();
+  const send = () => page.evaluate(() => {
+    const g = window.quidditch;
+    const p = g.world.riders[g.me].flight.pos;
+    Object.assign(g.world.bludgers[0], { pos: { x: p.x + 28, y: p.y + 0.5, z: p.z + 3 }, vel: { x: -10, y: 0, z: 0 }, restLeft: 0, target: g.me, retarget: 9 });
+  });
+  await send();
+  await wait(300);
+  check('a warning shows when a Bludger is coming', /Bludger!/.test(await page.locator('.warning').textContent()));
+  await shot('warning');
+  await page.waitForFunction(() => window.quidditch.world.riders[window.quidditch.me].stunLeft > 0, null, { timeout: 4000 }).catch(() => {});
+  await wait(120);
+  await shot('stunned');
+  const hit = await state();
+  check('being hit drops the Quaffle and stuns', hit.stunLeft > 0 && hit.holder === null);
+  await wait(1500);
+  check('control comes back', (await state()).stunLeft === 0);
+};
+
 /** A real match against live AI, left alone, to see that play flows. */
 const match = async ({ page, check, note, start, shot, wait }) => {
   await start();
@@ -359,7 +430,11 @@ const frameRate = async ({ page, check, note, start }) => {
 };
 
 try {
-  await Promise.all(Object.entries({ flight, steering, moves, switching, pausing, settings, stadium, chaser, passing, keeper, match }).map(([n, run]) => scenario(n, run)));
+  // A few at a time: enough to be quick without starving the pages of frames.
+  const queue = Object.entries({ flight, steering, moves, switching, pausing, settings, stadium, chaser, passing, keeper, beater, bludger, match });
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) await scenario(...next);
+  }));
   await scenario('frame rate', frameRate);
 } finally {
   await browser.close();

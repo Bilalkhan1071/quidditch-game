@@ -116,6 +116,7 @@ function openness(w: World, from: Vec3, mate: Rider): number {
   const len = Math.max(1, length(lane));
   let gap = 25;
   for (const o of opponents(w, mate)) {
+    if (o.role === 'beater') continue;
     const d = sub(o.flight.pos, from);
     const t = Math.min(1, Math.max(0, dot(d, lane) / (len * len)));
     gap = Math.min(gap, length(sub(d, scale(lane, t))));

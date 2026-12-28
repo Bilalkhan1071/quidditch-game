@@ -95,6 +95,7 @@ export const CONFIG = {
 
   match: {
     chasers: 3,
+    beaters: 2,
     goalPoints: 10,
     /** Riders hover for this long before the Quaffle is released. */
     kickoffDelay: 3,
@@ -118,6 +119,66 @@ export const CONFIG = {
     bounce: 0.55,
     /** Physics steps per tick, so a fast ball cannot skip through a rim or a hand. */
     substeps: 4,
+  },
+
+  bludger: {
+    count: 2,
+    /** Drawn and hit larger than life, so it can be seen coming. */
+    radius: 0.3,
+    substeps: 4,
+    /** Slower than a cruising broom: you can outrun one, but not while dawdling. */
+    huntSpeed: 23,
+    huntTurn: 1.7,
+    acceleration: 16,
+    turningSpeedShare: 0.2,
+    /** Difficulty scales the hunting speed for everyone on the pitch. */
+    pace: { easy: 0.45, normal: 1, hard: 1.1 },
+    retargetEvery: 0.4,
+    loyalty: 6,
+    sharePenalty: 18,
+
+    /** Body centre above the broom, and how far below it a hanging rider is. */
+    bodyHeight: 0.45,
+    slothDrop: 0.85,
+    /** How quickly a Bludger adjusts to a rider hanging below the broom. */
+    heightResponse: 0.7,
+    hitRadius: 0.85,
+    stunTime: 1.3,
+    /** After recovering, a rider is left alone for this long. */
+    stunSafe: 7,
+    kick: 11,
+    /** Dazed after a hit; divided by the pace, so longer on Easy. */
+    restTime: 8,
+    restSpeed: 9,
+
+    /** Beater's swing: hold to wind up, release to swing. */
+    windUp: 0.6,
+    swingTime: 0.3,
+    swingReach: 3.4,
+    swingCooldown: 0.7,
+    /** Contact in the first part of the swing is clean and faster. */
+    cleanShare: 0.45,
+    cleanBonus: 1.12,
+    struckSpeedMin: 32,
+    struckSpeedMax: 48,
+    struckTime: 1.8,
+    struckTurn: 0.5,
+    aimCone: 0.4,
+    aimRange: 75,
+    /** A Bludger this close makes the secondary action a Backbeat; otherwise it guards a teammate. */
+    backbeatRange: 11,
+    backbeatPower: 0.6,
+
+    doubleReach: 7,
+    doubleBonus: 1.35,
+    doubleStun: 1.5,
+    joinRange: 28,
+
+    guardRange: 45,
+    guardTime: 4,
+    guardCooldown: 3,
+    /** Your warning appears when a Bludger after you is this close. */
+    warnRange: 45,
   },
 
   actions: {
@@ -191,6 +252,7 @@ export const CONFIG = {
     levels: {
       // stealSettle: time before a defender first tries to rob a new carrier.
       // standOff: how much room they give until then. chase: whether they sprint after the ball.
+      // batFocus: how strongly a Beater picks out the Quaffle carrier, in metres of preference.
       // keeperDrift: how far the Keeper wanders side to side instead of covering the angle.
       // Weaker players shoot from too far out, and panic into passes that are not really on.
       easy: {
@@ -198,6 +260,7 @@ export const CONFIG = {
         pressure: 11, passOpen: 3, passGain: -30, judgement: 0.3, fakeChance: 0, trickChance: 0.1,
         stealEvery: 7, stealSettle: 7, standOff: 9, chase: false, bargeChance: 0,
         diveChance: 0.1, biteChance: 1, keeperError: 3, starfish: false, keeperDrift: 6,
+        batEvery: 25, batError: 0.8, batFocus: 0, evadeChance: 0.1, teamwork: 0,
         boostReserve: 0.6, dodgeChance: 0.1,
       },
       normal: {
@@ -205,6 +268,7 @@ export const CONFIG = {
         pressure: 8, passOpen: 5.5, passGain: -15, judgement: 0.7, fakeChance: 0.15, trickChance: 0.4,
         stealEvery: 1.4, stealSettle: 0, standOff: 0, chase: true, bargeChance: 0.4,
         diveChance: 0.75, biteChance: 0.5, keeperError: 0.8, starfish: true, keeperDrift: 0,
+        batEvery: 6, batError: 0.09, batFocus: 35, evadeChance: 0.45, teamwork: 0.5,
         boostReserve: 0.35, dodgeChance: 0.35,
       },
       hard: {
@@ -212,6 +276,7 @@ export const CONFIG = {
         pressure: 7, passOpen: 6.5, passGain: -8, judgement: 0.95, fakeChance: 0.3, trickChance: 0.7,
         stealEvery: 0.95, stealSettle: 0, standOff: 0, chase: true, bargeChance: 0.65,
         diveChance: 0.95, biteChance: 0.25, keeperError: 0.35, starfish: true, keeperDrift: 0,
+        batEvery: 3.5, batError: 0.03, batFocus: 50, evadeChance: 0.75, teamwork: 0.85,
         boostReserve: 0.1, dodgeChance: 0.7,
       },
     },
@@ -238,6 +303,7 @@ export const CONFIG = {
     lagSeconds: 0.05,
     lagResponse: 7,
     rollShare: 0.16,
+    stunRock: 0.1,
     minHeight: 0.7,
     menuOrbitSpeed: 0.045,
   },
