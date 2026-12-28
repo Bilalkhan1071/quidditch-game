@@ -1,7 +1,9 @@
 import { CONFIG } from '../config';
 import { goalSide } from './pitch';
 import { giveQuaffle, looseQuaffle } from './quaffle';
-import type { ActionState, Rider, RiderCommand, ThrowKind, World } from './types';
+import { callFoul, isAstern, limits } from './referee';
+import { rivalAlongside } from './snitch';
+import { handlesQuaffle, isLive, type ActionState, type Rider, type RiderCommand, type ThrowKind, type World } from './types';
 import { add, addScaled, clamp, directionFrom, dot, length, rightFrom, scale, sub, vec3, type Vec3 } from './vec3';
 
 const A = CONFIG.actions;
@@ -11,6 +13,8 @@ export const createActions = (): ActionState => ({
   reachLeft: 0, reachCooldown: 0, stealTried: false, bargeLeft: 0, bargeCooldown: 0,
   diveLeft: 0, diveCooldown: 0, starfishLeft: 0, starfishCooldown: 0, noCatch: 0,
   swingLeft: 0, swingCooldown: 0, swingPower: 0, swingBack: false, swingYaw: 0, swingPitch: 0, guardCooldown: 0,
+  feintLeft: 0, feintCooldown: 0, feintAt: 0,
+  leaning: 0, blurting: 0, elbows: 0,
 });
 
 /** Start of the aim ray: the player's reticle and AI aim both use it. */
@@ -26,11 +30,24 @@ export function stepActions(w: World, r: Rider, cmd: RiderCommand, dt: number): 
   const pressSecondary = cmd.secondary && !a.secondaryWas;
   a.mainWas = cmd.main;
   a.secondaryWas = cmd.secondary;
+  a.leaning = cmd.strafe;
+  a.elbows = Math.max(0, a.elbows - dt / CONFIG.referee.elbowMemory);
   for (const k of ['fakeCooldown', 'reachLeft', 'reachCooldown', 'bargeLeft', 'bargeCooldown', 'diveLeft',
     'diveCooldown', 'starfishLeft', 'starfishCooldown', 'noCatch',
-    'swingLeft', 'swingCooldown', 'guardCooldown'] as const) a[k] = Math.max(0, a[k] - dt);
+    'swingLeft', 'swingCooldown', 'guardCooldown',
+    'feintLeft', 'feintCooldown'] as const) a[k] = Math.max(0, a[k] - dt);
 
-  if (w.phase !== 'play') {
+  // The race for the Snitch goes on while a goal is being celebrated.
+  if (r.role === 'seeker' && (w.phase === 'play' || w.phase === 'goal')) {
+    if (pressMain && a.reachCooldown === 0) {
+      a.reachLeft = A.reachTime;
+      a.reachCooldown = A.reachCooldown;
+      grabTail(w, r);
+    }
+    if (pressSecondary) seekerTrick(w, r);
+    return;
+  }
+  if (!isLive(w)) {
     a.charging = false;
     a.starfishLeft = 0;
     return;
@@ -49,7 +66,7 @@ export function stepActions(w: World, r: Rider, cmd: RiderCommand, dt: number): 
     } else if (pressMain && a.fakeCooldown === 0) {
       a.charging = true;
       a.charge = 0;
-    } else if (pressSecondary) {
+    } else if (pressSecondary && w.phase !== 'penalty') {
       pass(w, r, cmd);
     }
     return;
@@ -71,6 +88,27 @@ export function stepActions(w: World, r: Rider, cmd: RiderCommand, dt: number): 
   }
   if (a.reachLeft > 0 && !a.stealTried) trySteal(w, r);
   if (pressSecondary && a.bargeCooldown === 0) barge(w, r);
+}
+
+/** A Seeker who snatches at the rival in front, rather than at the Snitch, is Blagging. */
+function grabTail(w: World, r: Rider): void {
+  const s = w.snitch;
+  if (s && s.show !== 'hidden' && length(sub(s.pos, r.flight.pos)) < CONFIG.snitch.evadeRange / 2) return;
+  const rival = w.riders.find((o) => o.role === 'seeker' && o.team !== r.team && !o.benched);
+  if (!rival || length(sub(rival.flight.pos, r.flight.pos)) > A.stealReach || !isAstern(w, r, rival)) return;
+  callFoul(w, 'blagging', r, rival);
+}
+
+/** Shoulder a rival who is alongside; otherwise begin a Wronski Feint. */
+function seekerTrick(w: World, r: Rider): void {
+  if (rivalAlongside(w, r)) {
+    if (r.act.bargeCooldown === 0) barge(w, r);
+  } else if (r.act.feintCooldown === 0) {
+    r.act.feintLeft = CONFIG.snitch.feintTime;
+    r.act.feintCooldown = CONFIG.snitch.feintCooldown;
+    r.act.feintAt = w.time;
+    w.events.push({ type: 'feint', rider: r.id });
+  }
 }
 
 function beat(
@@ -103,7 +141,7 @@ export function chooseWard(w: World, r: Rider, cmd: RiderCommand): Rider | null 
   let best: Rider | null = null;
   let bestScore = Infinity;
   for (const m of w.riders) {
-    if (m.team !== r.team || m.id === r.id) continue;
+    if (m.team !== r.team || m.id === r.id || m.benched) continue;
     const d = sub(m.flight.pos, r.flight.pos);
     const distance = length(d);
     if (distance > CONFIG.bludger.guardRange) continue;
@@ -191,7 +229,7 @@ function fakeShot(w: World, r: Rider): void {
 
 /** The teammate and kind of pass this command would produce right now. */
 export function choosePass(w: World, r: Rider, cmd: RiderCommand): { mate: Rider; kind: ThrowKind } | null {
-  const mates = w.riders.filter((m) => m.team === r.team && m.id !== r.id && m.role !== 'beater');
+  const mates = w.riders.filter((m) => m.team === r.team && m.id !== r.id && !m.benched && handlesQuaffle(m));
 
   // Porskoff Ploy: while climbing, drop it to the teammate most directly below.
   if (cmd.climb > 0) {
@@ -255,6 +293,8 @@ function trySteal(w: World, r: Rider): void {
   const victim = w.riders[q.holder];
   if (victim.team === r.team || length(sub(victim.flight.pos, r.flight.pos)) > A.stealReach) return;
   r.act.stealTried = true;
+  // From straight behind, the hand closes on the broom tail instead.
+  if (isAstern(w, r, victim) && callFoul(w, 'blagging', r, victim)) return;
   // A barrel roll, a fresh catch or a protected restart always beats a steal.
   if (victim.flight.dodgeLeft > 0 || q.heldFor < A.stealGrace || q.protectedFor > 0) return;
   if (!w.rng.chance(A.stealChance)) return;
@@ -269,7 +309,7 @@ function barge(w: World, r: Rider): void {
   let target: Vec3 | null = null;
   let nearest: number = A.bargeRange;
   for (const o of w.riders) {
-    if (o.team === r.team) continue;
+    if (o.team === r.team || o.benched) continue;
     const d = sub(o.flight.pos, r.flight.pos);
     const distance = length(d);
     if (distance < nearest && Math.abs(dot(d, forward)) < distance * A.bargeMaxForward) {
@@ -308,28 +348,48 @@ export function stepContacts(w: World): void {
     for (let j = i + 1; j < w.riders.length; j++) {
       const a = w.riders[i];
       const b = w.riders[j];
+      if (a.benched || b.benched) continue;
       const d = sub(b.flight.pos, a.flight.pos);
       const distance = length(d);
       if (distance >= gap) continue;
       const n = distance > 1e-6 ? scale(d, 1 / distance) : vec3(0, 0, 1);
       a.flight.pos = addScaled(a.flight.pos, n, -(gap - distance) / 2);
       b.flight.pos = addScaled(b.flight.pos, n, (gap - distance) / 2);
-      const closing = dot(sub(a.flight.vel, b.flight.vel), n);
+      const towardB = dot(a.flight.vel, n);
+      const towardA = -dot(b.flight.vel, n);
+      const closing = towardA + towardB;
       if (closing > 0) {
         a.flight.vel = addScaled(a.flight.vel, n, -closing / 2);
         b.flight.vel = addScaled(b.flight.vel, n, closing / 2);
       }
-      if (a.team === b.team || w.phase !== 'play') continue;
+      if (a.team === b.team || (w.phase !== 'play' && w.phase !== 'goal')) continue;
       if (a.act.bargeLeft > 0) shove(w, a, b, n);
       if (b.act.bargeLeft > 0) shove(w, b, a, scale(n, -1));
+      if (closing > 0) ram(w, a, b, n, towardB, towardA);
     }
   }
+}
+
+/** Blatching: flying straight into an opponent at speed. Shoulder contact and shared collisions are fine. */
+function ram(w: World, a: Rider, b: Rider, n: Vec3, towardB: number, towardA: number): void {
+  const { ramAim, ramShare } = CONFIG.referee;
+  const [by, victim, speed, rest, direction] = towardB > towardA
+    ? [a, b, towardB, towardA, n] as const : [b, a, towardA, towardB, scale(n, -1)] as const;
+  if (speed < limits(w).ramSpeed || rest > speed * ramShare || by.stunLeft > 0) return;
+  if (dot(directionFrom(by.flight.yaw, by.flight.pitch), direction) < ramAim) return;
+  callFoul(w, 'blatching', by, victim);
 }
 
 function shove(w: World, by: Rider, victim: Rider, direction: Vec3): void {
   by.act.bargeLeft = 0;
   victim.flight.vel = addScaled(victim.flight.vel, direction, A.bargeKick);
   w.events.push({ type: 'barge', rider: by.id });
+  // Cobbing: one good shoulder is fair, using elbows again and again is not.
+  by.act.elbows += 1;
+  if (by.act.elbows > limits(w).elbowLimit && callFoul(w, 'cobbing', by, victim)) {
+    by.act.elbows = 0;
+    return;
+  }
   if (!holds(w, victim) || w.quaffle.protectedFor > 0 || !w.rng.chance(A.bargeDropChance)) return;
   victim.act.charging = false;
   victim.act.noCatch = A.throwLockout * 2;

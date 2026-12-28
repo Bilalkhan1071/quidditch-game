@@ -1,6 +1,7 @@
 import { CONFIG } from '../config';
 import { goalSide, collideWithHoops, distanceOutside, isInBounds } from './pitch';
-import { other, type Quaffle, type Rider, type World } from './types';
+import { callFoul, missPenalty } from './referee';
+import { handlesQuaffle, isLive, other, type Quaffle, type Rider, type World } from './types';
 import { add, addScaled, clamp, directionFrom, length, rightFrom, scale, sub, vec3, type Vec3 } from './vec3';
 
 const Q = CONFIG.quaffle;
@@ -41,16 +42,26 @@ export function stepQuaffle(w: World, dt: number): void {
 
   if (q.holder !== null) {
     const holder = w.riders[q.holder];
+    const before = q.pos;
     q.pos = carryPoint(holder);
     q.vel = holder.flight.vel;
     q.heldFor += dt;
-    if (w.phase === 'play' && !isInBounds(w.pitch, holder.flight.pos)) awardOut(w, true);
+    if (!isLive(w)) return;
+    // Haversacking: it must be thrown through, not carried.
+    const ring = q.heldFor > dt * 1.5 ? ringCrossed(w, before, q.pos) : null;
+    if (ring && w.pitch.hoops[ring.hoop].team !== holder.team) {
+      if (w.phase === 'penalty') return missPenalty(w);
+      if (callFoul(w, 'haversacking', holder, null)) return;
+    }
+    if (isInBounds(w.pitch, holder.flight.pos)) return;
+    if (w.phase === 'penalty') missPenalty(w);
+    else awardOut(w, true);
     return;
   }
   if (q.reserved) {
     q.reserved.left -= dt;
     if (q.reserved.left <= 0) q.reserved = null;
-    if (w.phase === 'play') tryCatch(w);
+    if (isLive(w)) tryCatch(w);
     return;
   }
 
@@ -59,11 +70,11 @@ export function stepQuaffle(w: World, dt: number): void {
     const from = q.pos;
     fly(w, h);
     // During a celebration the ball is dead: it still falls, but nobody can play it.
-    if (w.phase !== 'play') continue;
+    if (!isLive(w)) continue;
     if (tryCatch(w)) return;
     if (checkGoal(w, from)) return;
   }
-  if (w.phase === 'play' && distanceOutside(w.pitch, q.pos) > Q.radius) awardOut(w, false);
+  if (isLive(w) && distanceOutside(w.pitch, q.pos) > Q.radius) awardOut(w, false);
 }
 
 function fly(w: World, h: number): void {
@@ -115,8 +126,9 @@ function tryCatch(w: World): boolean {
   const start = Math.floor(w.rng.next() * w.riders.length);
   for (let i = 0; i < w.riders.length; i++) {
     const r = w.riders[(start + i) % w.riders.length];
-    // Only Chasers and Keepers may handle the Quaffle.
-    if (r.act.noCatch > 0 || r.role === 'beater') continue;
+    if (r.act.noCatch > 0 || r.benched || !handlesQuaffle(r)) continue;
+    // Only the Keeper may play a penalty once it is thrown.
+    if (w.phase === 'penalty' && (r.role !== 'keeper' || r.team === w.penalty!.team)) continue;
     if (q.reserved && (r.team !== q.reserved.team || (q.reserved.keeperOnly && r.role !== 'keeper'))) continue;
     const share = length(sub(q.pos, r.flight.pos)) / touchRadius(w, r);
     if (share < bestShare) {
@@ -125,6 +137,8 @@ function tryCatch(w: World): boolean {
     }
   }
   if (!best) return false;
+
+  if (isFlacking(w, best) && callFoul(w, 'flacking', best, null)) return true;
 
   const isSave = best.role === 'keeper' && q.flight === 'shot' && q.lastTeam !== best.team;
   const { act, role } = best;
@@ -140,6 +154,17 @@ function tryCatch(w: World): boolean {
   return true;
 }
 
+/** A Keeper reaching through a hoop from behind to stop the Quaffle going in. */
+function isFlacking(w: World, r: Rider): boolean {
+  if (r.role !== 'keeper') return false;
+  const q = w.quaffle;
+  if (r.flight.pos.x * goalSide(r.team) <= w.pitch.hoopX) return false;
+  return w.pitch.hoops.some(({ centre, team }) => team === r.team
+    && Math.hypot(q.pos.y - centre.y, q.pos.z - centre.z) < CONFIG.pitch.hoopRadius
+    // Strictly, anywhere at the mouth of the hoop; relaxed, only once it is part way through.
+    && (w.fouls === 'full' ? Math.abs(q.pos.x - centre.x) < CONFIG.referee.hoopMouth : q.through !== null));
+}
+
 /** Knock the Quaffle away from the rider's own hoops. */
 function punch(w: World, r: Rider): void {
   const upfield = -goalSide(r.team);
@@ -152,21 +177,28 @@ function punch(w: World, r: Rider): void {
   w.events.push({ type: 'punch', rider: r.id });
 }
 
+/** The hoop a straight move passes through, if any. */
+function ringCrossed(w: World, from: Vec3, to: Vec3): Quaffle['through'] {
+  for (let hoop = 0; hoop < w.pitch.hoops.length; hoop++) {
+    const { centre } = w.pitch.hoops[hoop];
+    const a = from.x - centre.x;
+    const b = to.x - centre.x;
+    if (a === 0 || a * b > 0) continue;
+    const t = a / (a - b);
+    const y = from.y + (to.y - from.y) * t - centre.y;
+    const z = from.z + (to.z - from.z) * t - centre.z;
+    if (Math.hypot(y, z) < CONFIG.pitch.hoopRadius) return { hoop, direction: a < 0 ? 1 : -1 };
+  }
+  return null;
+}
+
 /**
  * A goal needs the whole Quaffle to pass through the ring. The centre must cross the plane
  * inside the ring, then travel one more radius without coming back or being caught.
  */
 function checkGoal(w: World, from: Vec3): boolean {
   const q = w.quaffle;
-  w.pitch.hoops.forEach(({ centre }, hoop) => {
-    const a = from.x - centre.x;
-    const b = q.pos.x - centre.x;
-    if (a === 0 || a * b > 0) return;
-    const t = a / (a - b);
-    const y = from.y + (q.pos.y - from.y) * t - centre.y;
-    const z = from.z + (q.pos.z - from.z) * t - centre.z;
-    if (Math.hypot(y, z) < CONFIG.pitch.hoopRadius) q.through = { hoop, direction: a < 0 ? 1 : -1 };
-  });
+  q.through = ringCrossed(w, from, q.pos) ?? q.through;
   if (!q.through) return false;
   const { hoop, direction } = q.through;
   const { centre, team: defending } = w.pitch.hoops[hoop];

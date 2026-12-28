@@ -89,8 +89,9 @@ export class Controls {
     const axis = (plus: Action, minus: Action) => Number(this.isHeld(plus)) - Number(this.isHeld(minus));
     const dodge = this.tapped('dodgeLeft') ? -1 : this.tapped('dodgeRight') ? 1 : 0;
     // A click shorter than one tick still counts as held for that tick.
-    const main = this.isHeld('main') || this.tapped('main');
-    const secondary = this.isHeld('secondary') || this.tapped('secondary');
+    const pressed = (...options: Action[]) => options.some((a) => this.isHeld(a) || this.tapped(a));
+    const main = pressed('main', 'mainAlt');
+    const secondary = pressed('secondary', 'secondaryAlt');
     this.pressed.clear();
     return {
       aimYaw: this.aimYaw,

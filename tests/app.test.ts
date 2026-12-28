@@ -39,6 +39,16 @@ describe('key bindings', () => {
     expect(rebind(defaultBindings(), 'boost', 'KeyG').boost).toBe('KeyG');
   });
 
+  it('gives new actions a free key without disturbing older saved choices', () => {
+    const { secondaryAlt, playSeeker, ...older } = defaultBindings();
+    const saved = { ...older, climb: secondaryAlt };
+    const b = parseBindings(saved);
+    expect(b.climb).toBe(secondaryAlt);
+    expect(b.playSeeker).toBe(playSeeker);
+    expect(b.secondaryAlt).not.toBe(secondaryAlt);
+    expect(new Set(Object.values(b)).size).toBe(ACTIONS.length);
+  });
+
   it('ignores saved bindings with duplicates', () => {
     expect(parseBindings({ ...defaultBindings(), climb: 'KeyW' })).toEqual(defaultBindings());
   });
@@ -46,7 +56,7 @@ describe('key bindings', () => {
 
 describe('settings', () => {
   it('survives a save and load', () => {
-    const s = { ...defaultSettings(), sensitivity: 1.7, invertY: true, pitchScale: 3, team: 1 as const, role: 'keeper' as const, difficulty: 'hard' as const };
+    const s = { ...defaultSettings(), sensitivity: 1.7, invertY: true, pitchScale: 3, team: 1 as const, role: 'keeper' as const, difficulty: 'hard' as const, fouls: 'full' as const, volume: 0.2 };
     expect(parseSettings(JSON.stringify(s))).toEqual(s);
   });
 

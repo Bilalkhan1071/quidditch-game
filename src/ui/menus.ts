@@ -3,9 +3,25 @@ import { saveSettings, type Settings } from '../game/settings';
 import { ACTIONS, defaultBindings, isBindable, keyName, rebind, type Action } from '../input/bindings';
 import type { TeamId } from '../sim/pitch';
 import { el } from './dom';
+import { buildGuide } from './guide';
+
+/** What the results screen shows. */
+export interface Results {
+  score: readonly [number, number];
+  /** Null for a draw. */
+  winner: TeamId | null;
+  myTeam: TeamId;
+  snitchTeam: TeamId;
+  caughtByMe: boolean;
+  seconds: number;
+  /** The player's own contributions, already worded. */
+  mine: string[];
+}
 
 export interface MenuEvents {
   start(): void;
+  practise(): void;
+  volumeChanged(): void;
   resume(): void;
   restart(): void;
   quit(): void;
@@ -13,13 +29,23 @@ export interface MenuEvents {
   worldChanged(): void;
 }
 
-type Screen = 'start' | 'pause' | 'settings' | 'none';
+type Screen = 'start' | 'pause' | 'settings' | 'guide' | 'results' | 'drill' | 'none';
+
+/** How a practice session ended. */
+export interface DrillResult {
+  title: string;
+  text: string;
+}
 
 export class Menus {
   readonly root = el('div', { className: 'menus' });
   private screen: Screen = 'none';
   private cameFrom: 'start' | 'pause' = 'start';
   private message = '';
+  /** Whether the session behind the pause menu is a drill. */
+  practising = false;
+  private results: Results | null = null;
+  private drill: DrillResult | null = null;
   /** Set while waiting for a new key. */
   private rebinding: Action | null = null;
 
@@ -38,30 +64,48 @@ export class Menus {
     this.render(true);
   }
 
+  showResults(results: Results): void {
+    this.results = results;
+    this.show('results');
+  }
+
+  showDrill(result: DrillResult): void {
+    this.drill = result;
+    this.show('drill');
+  }
+
   private render(moveFocus = false): void {
     const scroll = this.root.querySelector('.panel')?.scrollTop ?? 0;
     this.root.replaceChildren();
     if (this.screen === 'none') return;
-    const panel = { start: () => this.start(), pause: () => this.pause(), settings: () => this.options() }[this.screen]();
+    const panels: Record<Exclude<Screen, 'none'>, () => HTMLElement> = { start: () => this.start(), pause: () => this.pause(), settings: () => this.options(), guide: () => this.guide(), results: () => this.matchOver(), drill: () => this.drillOver() };
+    const panel = panels[this.screen]();
     this.root.append(panel);
-    if (moveFocus) panel.querySelector<HTMLElement>('.primary')?.focus();
+    if (moveFocus) panel.querySelector<HTMLElement>('.primary')?.focus({ preventScroll: true });
     else panel.scrollTop = scroll;
   }
 
   private start(): HTMLElement {
     const s = this.settings;
+    const practise = this.button(this.practiceLabel(), () => this.events.practise());
     return el('section', { className: 'panel' },
       el('h1', {}, 'Quidditch'),
-      el('p', { className: 'lead' }, 'Ten points a goal, two Bludgers loose, no clock.'),
+      el('p', { className: 'lead' }, 'Ten points a goal. Catch the Snitch for 150 and the match ends.'),
       this.choice('Team', TEAMS.map((t, i) => ({ value: i as TeamId, label: t.name })), s.team, (v) => (s.team = v)),
-      this.choice('Position', [{ value: 'chaser', label: 'Chaser' }, { value: 'beater', label: 'Beater' }, { value: 'keeper', label: 'Keeper' }] as const, s.role, (v) => (s.role = v)),
+      this.choice('Position', [{ value: 'chaser', label: 'Chaser' }, { value: 'beater', label: 'Beater' }, { value: 'keeper', label: 'Keeper' }, { value: 'seeker', label: 'Seeker' }] as const, s.role, (v) => {
+        s.role = v;
+        practise.textContent = this.practiceLabel();
+      }),
       this.choice('Difficulty', [{ value: 'easy', label: 'Easy' }, { value: 'normal', label: 'Normal' }, { value: 'hard', label: 'Hard' }] as const, s.difficulty, (v) => (s.difficulty = v)),
+      this.choice('Fouls', [{ value: 'relaxed', label: 'Relaxed' }, { value: 'full', label: 'Full' }] as const, s.fouls, (v) => (s.fouls = v)),
       this.choice('Pitch size', CONFIG.pitch.scaleOptions.map((v) => ({ value: v as number, label: `${v}×` })), s.pitchScale, (v) => {
         s.pitchScale = v;
         this.events.worldChanged();
       }),
       this.notice(),
       this.button('Start match', () => this.events.start(), 'primary'),
+      practise,
+      this.button('How to play: the four positions', () => this.show('guide')),
       this.button('Controls and settings', () => this.show('settings')),
     );
   }
@@ -71,9 +115,60 @@ export class Menus {
       el('h1', {}, 'Paused'),
       this.notice(),
       this.button('Resume', () => this.events.resume(), 'primary'),
-      this.button('Restart match', () => this.events.restart()),
+      this.button('How to play: the four positions', () => this.show('guide')),
+      this.button(this.practising ? 'Restart practice' : 'Restart match', () => this.events.restart()),
       this.button('Controls and settings', () => this.show('settings')),
       this.button('Quit to start menu', () => this.events.quit()),
+    );
+  }
+
+  private practiceLabel(): string {
+    const role = this.settings.role;
+    return `Practise as ${role[0].toUpperCase()}${role.slice(1)}`;
+  }
+
+  private drillOver(): HTMLElement {
+    return el('section', { className: 'panel' },
+      el('h1', {}, this.drill!.title),
+      el('p', { className: 'lead' }, this.drill!.text),
+      this.notice(),
+      this.button('Practise again', () => this.events.restart(), 'primary'),
+      this.button('Back to start menu', () => this.events.quit()),
+    );
+  }
+
+  private guide(): HTMLElement {
+    return el('section', { className: 'panel guide' },
+      el('h1', {}, 'How to play'),
+      buildGuide(this.settings.bindings),
+      this.button('Back', () => this.show(this.cameFrom), 'primary'),
+    );
+  }
+
+  private matchOver(): HTMLElement {
+    const r = this.results!;
+    const title = r.winner === null ? 'A draw' : r.winner === r.myTeam ? 'You win!' : 'You lose';
+    const row = (label: string, a: string | number, b: string | number) =>
+      el('tr', {}, el('th', { scope: 'row' }, label), el('td', {}, String(a)), el('td', {}, String(b)));
+    const snitch = ([0, 1] as const).map((t) => (t === r.snitchTeam ? CONFIG.match.snitchPoints : 0));
+    const total = row('Total', ...r.score);
+    total.className = 'total';
+    const beaten = r.winner !== null && r.winner !== r.snitchTeam;
+    return el('section', { className: 'panel' },
+      el('h1', {}, title),
+      el('p', { className: 'lead' },
+        `${r.caughtByMe ? 'You' : `The ${TEAMS[r.snitchTeam].name}`} caught the Snitch after ${Math.floor(r.seconds / 60)} min ${Math.floor(r.seconds % 60)} s${beaten ? ', but it was not enough to win' : ''}.`),
+      el('table', {},
+        el('thead', {}, el('tr', {}, el('td'), ...TEAMS.map((t) => el('th', { scope: 'col' }, t.name)))),
+        el('tbody', {},
+          row('Goals', r.score[0] - snitch[0], r.score[1] - snitch[1]),
+          row('Snitch', snitch[0], snitch[1]),
+          total),
+      ),
+      el('p', { className: 'hint' }, r.mine.length ? `Your match: ${r.mine.join(', ')}.` : ''),
+      this.notice(),
+      this.button('Rematch', () => this.events.restart(), 'primary'),
+      this.button('Back to start menu', () => this.events.quit()),
     );
   }
 
@@ -96,6 +191,17 @@ export class Menus {
       saveSettings(s);
     };
 
+    const percent = () => `${Math.round(s.volume * 100)}%`;
+    const loudness = el('output', {}, percent());
+    const volume = el('input', { type: 'range', id: 'volume', min: '0', max: '1', step: '0.05' });
+    volume.value = String(s.volume);
+    volume.oninput = () => {
+      s.volume = Number(volume.value);
+      loudness.textContent = percent();
+      saveSettings(s);
+      this.events.volumeChanged();
+    };
+
     const keys = el('div', { className: 'keys' });
     for (const { id, label } of ACTIONS) {
       const waiting = this.rebinding === id;
@@ -112,6 +218,7 @@ export class Menus {
       el('h1', {}, 'Controls'),
       el('div', { className: 'row' }, el('label', { htmlFor: 'sensitivity' }, 'Mouse sensitivity'), slider, value),
       el('div', { className: 'row' }, el('label', { htmlFor: 'invert' }, 'Invert vertical aim'), invert),
+      el('div', { className: 'row' }, el('label', { htmlFor: 'volume' }, 'Sound volume'), volume, loudness),
       el('p', { className: 'hint' }, 'Move the mouse to steer. Click a key to change it; Esc cancels. Esc always pauses.'),
       keys,
       this.button('Back', () => this.show(this.cameFrom), 'primary'),
@@ -154,7 +261,7 @@ export class Menus {
         this.rebinding = null;
         this.render();
       } else this.finishRebind(e.code);
-    } else if (this.screen === 'settings' && e.code === 'Escape') {
+    } else if ((this.screen === 'settings' || this.screen === 'guide') && e.code === 'Escape') {
       this.show(this.cameFrom);
     }
   }

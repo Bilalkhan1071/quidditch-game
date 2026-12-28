@@ -4,7 +4,7 @@ import { playMatch } from '../scripts/match';
 // One file per pairing, because Vitest runs files side by side.
 // Single scores vary a lot, so fewer matches could fail by luck.
 it('Hard beats Normal when playing at the away end', { timeout: 30_000 }, () => {
-  const matches = Array.from({ length: 8 }, (_, i) => playMatch({ seed: i + 1, minutes: 5, levels: ['normal', 'hard'] }));
+  const matches = Array.from({ length: 8 }, (_, i) => playMatch({ seed: i + 1, minutes: 5, noSnitch: true, levels: ['normal', 'hard'] }));
   const sum = (side: 'home' | 'away') => matches.reduce((s, m) => s + m[side], 0);
   expect(sum('away')).toBeGreaterThan(sum('home') * 1.2);
 });

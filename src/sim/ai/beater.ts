@@ -1,7 +1,7 @@
 import { CONFIG } from '../../config';
 import { aimOrigin } from '../actions';
 import { bodyOf } from '../bludger';
-import { goalSide } from '../pitch';
+import { distanceOutside, goalSide } from '../pitch';
 import type { Bludger, Rider, RiderCommand, World } from '../types';
 import { add, addScaled, dot, length, sub, vec3, wrapAngle } from '../vec3';
 import type { Mind } from './brain';
@@ -85,10 +85,12 @@ function aimAtVictim(w: World, r: Rider, m: Mind, cmd: RiderCommand): void {
   let victim: Rider | null = null;
   let bestScore = Infinity;
   for (const o of w.riders) {
-    if (o.team === r.team || o.stunLeft > 0) continue;
+    if (o.team === r.team || o.benched || o.stunLeft > 0) continue;
     let score = distanceBetween(o, r);
     if (w.quaffle.holder === o.id) score -= m.level.batFocus;
     if (o.role === 'chaser') score -= 10;
+    // A miss near the edge would go into the crowd.
+    if (distanceOutside(w.pitch, o.flight.pos) > -14) score += 40;
     if (score < bestScore) {
       victim = o;
       bestScore = score;

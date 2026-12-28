@@ -11,6 +11,8 @@ export function openPlay(seed = 1): World {
   const w = createWorld(2, seed);
   w.phase = 'play';
   w.bludgers = [];
+  // Fouls have their own tests; elsewhere they would only interrupt.
+  w.fouls = 'off';
   w.riders.forEach((r, i) => (r.flight.pos = vec3(-40 + i * 12, 4, 40)));
   return w;
 }

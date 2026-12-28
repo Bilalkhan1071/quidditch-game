@@ -1,7 +1,7 @@
 import { CONFIG } from '../../config';
 import { aimOrigin } from '../actions';
 import { goalSide, inScoringArea } from '../pitch';
-import type { Rider, RiderCommand, World } from '../types';
+import { handlesQuaffle, type Rider, type RiderCommand, type World } from '../types';
 import { clamp, directionFrom, length, sub, vec3, type Vec3 } from '../vec3';
 import type { Mind } from './brain';
 import { tryPass } from './chaser';
@@ -23,7 +23,7 @@ export function keeperCommand(w: World, r: Rider, m: Mind): RiderCommand {
   if (q.holder === null && mayTake && q.receiver === null && m.seen.holder === null) {
     const { point, time } = interceptQuaffle(r, q);
     const near = inScoringArea(pitch, r.team, point) || q.reserved?.keeperOnly;
-    const rivalTime = Math.min(...w.riders.filter((o) => o.team !== r.team && o.role !== 'beater' && !q.reserved).map((o) => interceptQuaffle(o, q).time), 9);
+    const rivalTime = Math.min(...w.riders.filter((o) => o.team !== r.team && handlesQuaffle(o) && !q.reserved).map((o) => interceptQuaffle(o, q).time), 9);
     if (near && time < rivalTime + 0.3) {
       const cmd = flyTo(w.pitch, r, point, { boost: time > 0.7 });
       cmd.main = !r.act.mainWas && length(sub(q.pos, r.flight.pos)) < CONFIG.actions.diveRadius + 1.5;

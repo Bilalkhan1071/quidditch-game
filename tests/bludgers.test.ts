@@ -58,7 +58,7 @@ describe('Bludgers', () => {
     expect(carrier.stunLeft).toBe(0);
     run(w, 1, [[carrier, { aimYaw: 2, throttle: 1 }]]);
     expect(carrier.flight.yaw).toBeCloseTo(2, 1);
-    expect(w.riders).toHaveLength(12);
+    expect(w.riders).toHaveLength(14);
   });
 
   it('can be avoided with a barrel roll or a Sloth Grip Roll, but not by doing nothing', () => {

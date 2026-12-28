@@ -1,7 +1,8 @@
 import { CONFIG } from '../../config';
 import { aimOrigin } from '../actions';
 import { ellipseEdge, goalSide } from '../pitch';
-import { other, type Rider, type RiderCommand, type World } from '../types';
+import { isAstern, stoogers } from '../referee';
+import { handlesQuaffle, other, type Rider, type RiderCommand, type World } from '../types';
 import { add, addScaled, directionFrom, dot, length, scale, sub, vec3, type Vec3 } from '../vec3';
 import type { Mind } from './brain';
 import { anglesTo, distanceBetween, flyTo, hoopsInTheWay, interceptQuaffle, onPitch } from './steering';
@@ -14,6 +15,8 @@ export function chaserCommand(w: World, r: Rider, m: Mind): RiderCommand {
   // Move to meet a pass meant for me; everyone else goes by what they have noticed.
   if (q.receiver === r.id) return flyTo(w.pitch, r, interceptQuaffle(r, q).point, { boost: true });
   const holder = m.seen.holder === null ? null : w.riders[m.seen.holder];
+  const leaving = clearScoringArea(w, r);
+  if (leaving) return leaving;
   if (holder && q.holder === holder.id) return holder.team === r.team ? support(w, r, holder) : defend(w, r, m, holder);
   if (q.reserved && q.reserved.team !== r.team) return defend(w, r, m, null);
 
@@ -33,8 +36,19 @@ export function chaserCommand(w: World, r: Rider, m: Mind): RiderCommand {
   return defend(w, r, m, null);
 }
 
-const teamChasers = (w: World, r: Rider): Rider[] => w.riders.filter((o) => o.team === r.team && o.role === 'chaser');
-const opponents = (w: World, r: Rider): Rider[] => w.riders.filter((o) => o.team !== r.team);
+/** Two attackers in the scoring area is Stooging, so the one without the Quaffle leaves. */
+function clearScoringArea(w: World, r: Rider): RiderCommand | null {
+  const q = w.quaffle;
+  if (q.lastTeam !== r.team || (q.holder === null && q.flight === null)) return null;
+  const inside = stoogers(w, r.team);
+  if (inside.length < 2 || !inside.includes(r)) return null;
+  // If neither has the Quaffle, one stays.
+  if (q.holder === null && inside[0] === r) return null;
+  return flyTo(w.pitch, r, outsideScoringArea(w, r, r.flight.pos), { boost: true });
+}
+
+const teamChasers = (w: World, r: Rider): Rider[] => w.riders.filter((o) => o.team === r.team && o.role === 'chaser' && !o.benched);
+const opponents = (w: World, r: Rider): Rider[] => w.riders.filter((o) => o.team !== r.team && !o.benched);
 
 /** Attack: run at goal, pass under pressure, shoot in range. */
 function carry(w: World, r: Rider, m: Mind): RiderCommand {
@@ -53,7 +67,7 @@ function carry(w: World, r: Rider, m: Mind): RiderCommand {
   }
   const hoop = pitch.hoops[m.hoop].centre;
   const distance = length(sub(hoop, pos));
-  const behindGoal = (pos.x - hoop.x) * attack > -4;
+  const behindGoal = (pos.x - hoop.x) * attack > -9;
 
   if (r.act.charging) {
     const { yaw, pitch: up } = anglesTo(aimOrigin(r), hoop);
@@ -69,7 +83,8 @@ function carry(w: World, r: Rider, m: Mind): RiderCommand {
     return cmd;
   }
 
-  const rivals = opponents(w, r).filter((o) => o.role === 'chaser');
+  // In a penalty everyone but the Keeper stands still, so there is nobody to avoid.
+  const rivals = w.phase === 'penalty' ? [] : opponents(w, r).filter((o) => o.role === 'chaser');
   const nearest = Math.min(...rivals.map((o) => distanceBetween(o, r)));
 
   if (!behindGoal && distance < m.shotRange && q.heldFor > 0.35 && r.act.fakeCooldown === 0) {
@@ -81,7 +96,7 @@ function carry(w: World, r: Rider, m: Mind): RiderCommand {
     return cmd;
   }
 
-  if (m.decide && q.heldFor > 0.6 && nearest < L.pressure) {
+  if (w.phase === 'play' && m.decide && q.heldFor > 0.6 && nearest < L.pressure) {
     const passed = tryPass(w, r, m);
     if (passed) return passed;
   }
@@ -116,7 +131,7 @@ function openness(w: World, from: Vec3, mate: Rider): number {
   const len = Math.max(1, length(lane));
   let gap = 25;
   for (const o of opponents(w, mate)) {
-    if (o.role === 'beater') continue;
+    if (!handlesQuaffle(o)) continue;
     const d = sub(o.flight.pos, from);
     const t = Math.min(1, Math.max(0, dot(d, lane) / (len * len)));
     gap = Math.min(gap, length(sub(d, scale(lane, t))));
@@ -220,10 +235,14 @@ function defend(w: World, r: Rider, m: Mind, holder: Rider | null): RiderCommand
     const cmd = flyTo(w.pitch, r, onPitch(pitch, ahead, 0.97), { boost: chase });
     const gap = distanceBetween(r, holder);
     if (w.time > m.nextSteal && gap < CONFIG.actions.bargeRange) {
-      if (gap < CONFIG.actions.stealReach) {
+      // Straight behind, a grab is Blagging: usually move alongside first.
+      const wait = isAstern(w, r, holder) && !(m.decide && rng.chance(m.level.foulChance));
+      if (wait) {
+        cmd.strafe = r.id % 2 ? 1 : -1;
+      } else if (gap < CONFIG.actions.stealReach) {
         cmd.main = true;
         m.nextSteal = w.time + m.level.stealEvery * rng.range(0.8, 1.3);
-      } else if (m.decide && r.act.bargeCooldown === 0 && rng.chance(m.level.bargeChance)) {
+      } else if (m.decide && r.act.bargeCooldown === 0 && r.act.elbows < (rng.chance(m.level.foulChance) ? 9 : 1.2) && rng.chance(m.level.bargeChance)) {
         cmd.secondary = true;
       }
     }
@@ -238,6 +257,7 @@ function defend(w: World, r: Rider, m: Mind, holder: Rider | null): RiderCommand
   }
   // Mark the opposing Chaser nearest our hoops, staying on the goal side.
   const marks = opponents(w, r).filter((o) => o.role === 'chaser' && o.id !== holder?.id);
+  if (marks.length === 0) return flyTo(w.pitch, r, home, { stop: true, face: threat });
   const mark = marks.reduce((a, b) => (length(sub(b.flight.pos, home)) < length(sub(a.flight.pos, home)) ? b : a));
   const spot = addScaled(mark.flight.pos, sub(home, mark.flight.pos), 0.2);
   return flyTo(w.pitch, r, onPitch(pitch, spot, 0.85), { stop: true, face: threat });

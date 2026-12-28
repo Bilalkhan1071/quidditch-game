@@ -96,6 +96,7 @@ export const CONFIG = {
   match: {
     chasers: 3,
     beaters: 2,
+    snitchPoints: 150,
     goalPoints: 10,
     /** Riders hover for this long before the Quaffle is released. */
     kickoffDelay: 3,
@@ -181,6 +182,77 @@ export const CONFIG = {
     warnRange: 45,
   },
 
+  referee: {
+    /** Time to read the call before the penalty is set up. */
+    announce: 3.2,
+    penaltyTime: 18,
+    /** After the throw, how long the Quaffle may still go in. */
+    penaltyFlight: 3.5,
+    lineSpacing: 7,
+    /** No further calls for this long after a penalty. */
+    quiet: 12,
+    lockDistance: 1.8,
+    snitchReach: 1.9,
+    snitchTouch: 0.8,
+    /** With full fouls, a Keeper behind the hoop may not touch it this close to the ring. */
+    hoopMouth: 1.1,
+    /** Cones are cosines: closer to 1 is narrower. */
+    full: { stoogingTime: 1.2, blurtingTime: 0.7, asternCone: 0.88, ramSpeed: 17, elbowLimit: 2, crowdTime: 1.1 },
+    relaxed: { stoogingTime: 3, blurtingTime: 1.4, asternCone: 0.96, ramSpeed: 26, elbowLimit: 3, crowdTime: 0.7 },
+    /** An elbow is forgotten after this long. */
+    elbowMemory: 7,
+    /** A rammer flies this directly at the victim, who is moving into it far less. */
+    ramAim: 0.85,
+    ramShare: 0.4,
+  },
+
+  practice: {
+    goals: { chaser: 5, beater: 5, keeper: 5, seeker: 3 },
+    resetDelay: 1.4,
+    looseTime: 4,
+    attackTime: 20,
+    bludgerRest: 1.5,
+    /** Match time the Snitch behaves as if it were: half tired. */
+    snitchTime: 350,
+  },
+
+  snitch: {
+    radius: 0.13,
+    substeps: 4,
+    /** Seconds from the start: glimpses from about a minute, catchable sightings from about three. */
+    firstGlimpse: [55, 70],
+    glimpseTime: [1.6, 2.6],
+    glimpseGap: [18, 32],
+    sightingsFrom: 180,
+    /** Fully tired by now. Pairs below run from fresh to tired. */
+    tiredAt: 480,
+    sightingTime: [8, 20],
+    sightingGap: [34, 9],
+    /** A Seeker this close keeps it in view, up to the longest sighting. */
+    chasedRange: 22,
+    longestSighting: [13, 60],
+    cruiseSpeed: 15,
+    topSpeed: [50, 24],
+    agility: [9, 3],
+    jinkEvery: [0.45, 1.3],
+    jinkShare: 1.1,
+    evadeRange: 13,
+    roam: 0.78,
+    minHeight: 7,
+    maxHeight: 48,
+    /** Difficulty scales its speed for both Seekers. */
+    pace: { easy: 0.68, normal: 1, hard: 1.08 },
+    catchRadius: 2.1,
+
+    feintTime: 4.5,
+    feintCooldown: 25,
+    feintRange: 45,
+    crashHeight: 3.6,
+    crashPitch: 0.5,
+    crashSpeed: 12,
+    crashStun: 3,
+  },
+
   actions: {
     /** The aim ray passes this far above the rider; the camera sits on the same ray. */
     aimHeight: 1.75,
@@ -252,6 +324,7 @@ export const CONFIG = {
     levels: {
       // stealSettle: time before a defender first tries to rob a new carrier.
       // standOff: how much room they give until then. chase: whether they sprint after the ball.
+      // foulChance: how often an AI rider gives in to a foul when tempted.
       // batFocus: how strongly a Beater picks out the Quaffle carrier, in metres of preference.
       // keeperDrift: how far the Keeper wanders side to side instead of covering the angle.
       // Weaker players shoot from too far out, and panic into passes that are not really on.
@@ -260,7 +333,8 @@ export const CONFIG = {
         pressure: 11, passOpen: 3, passGain: -30, judgement: 0.3, fakeChance: 0, trickChance: 0.1,
         stealEvery: 7, stealSettle: 7, standOff: 9, chase: false, bargeChance: 0,
         diveChance: 0.1, biteChance: 1, keeperError: 3, starfish: false, keeperDrift: 6,
-        batEvery: 25, batError: 0.8, batFocus: 0, evadeChance: 0.1, teamwork: 0,
+        batEvery: 25, batError: 0.8, batFocus: 0, foulChance: 0.12, evadeChance: 0.1, teamwork: 0,
+        spotRange: 45, spotDelay: 7, grabError: 4, grabEvery: 7, feintChance: 0, feintBite: 0.95,
         boostReserve: 0.6, dodgeChance: 0.1,
       },
       normal: {
@@ -268,7 +342,8 @@ export const CONFIG = {
         pressure: 8, passOpen: 5.5, passGain: -15, judgement: 0.7, fakeChance: 0.15, trickChance: 0.4,
         stealEvery: 1.4, stealSettle: 0, standOff: 0, chase: true, bargeChance: 0.4,
         diveChance: 0.75, biteChance: 0.5, keeperError: 0.8, starfish: true, keeperDrift: 0,
-        batEvery: 6, batError: 0.09, batFocus: 35, evadeChance: 0.45, teamwork: 0.5,
+        batEvery: 6, batError: 0.09, batFocus: 35, foulChance: 0.08, evadeChance: 0.45, teamwork: 0.5,
+        spotRange: 140, spotDelay: 2.4, grabError: 1.6, grabEvery: 2, feintChance: 0.02, feintBite: 0.6,
         boostReserve: 0.35, dodgeChance: 0.35,
       },
       hard: {
@@ -276,7 +351,8 @@ export const CONFIG = {
         pressure: 7, passOpen: 6.5, passGain: -8, judgement: 0.95, fakeChance: 0.3, trickChance: 0.7,
         stealEvery: 0.95, stealSettle: 0, standOff: 0, chase: true, bargeChance: 0.65,
         diveChance: 0.95, biteChance: 0.25, keeperError: 0.35, starfish: true, keeperDrift: 0,
-        batEvery: 3.5, batError: 0.03, batFocus: 50, evadeChance: 0.75, teamwork: 0.85,
+        batEvery: 3.5, batError: 0.03, batFocus: 50, foulChance: 0.04, evadeChance: 0.75, teamwork: 0.85,
+        spotRange: 220, spotDelay: 0.4, grabError: 0, grabEvery: 0.9, feintChance: 0.035, feintBite: 0.3,
         boostReserve: 0.1, dodgeChance: 0.7,
       },
     },
@@ -305,6 +381,8 @@ export const CONFIG = {
     rollShare: 0.16,
     stunRock: 0.1,
     minHeight: 0.7,
+    /** Time to take in the catch before the results appear. */
+    resultsDelay: 3,
     menuOrbitSpeed: 0.045,
   },
 
@@ -320,7 +398,31 @@ export const CONFIG = {
     lockRetries: 6,
   },
 
+  audio: {
+    defaultVolume: 0.6,
+    /** Levels of the continuous sounds, and how far off a hit can be heard. */
+    wind: 0.3,
+    crowd: {
+      /** Constant chatter, and the loudest the roar and applause get. */
+      murmur: 0.8,
+      roar: 1.15,
+      applause: 0.75,
+      gasp: 0.8,
+      chant: 0.85,
+      cheerSeconds: 3.2,
+      clapSeconds: 4,
+      firstChant: 12,
+      chantGap: [18, 34],
+      practiceShare: 0.3,
+    },
+    bludger: 0.3,
+    snitch: 0.07,
+    hearing: 90,
+  },
+
   render: {
+    /** A rider who jumps further than this in one tick was moved, not flown. */
+    snapDistance: 5,
     maxPixelRatio: 2,
     minPixelRatio: 0.75,
     /** Lower resolution when frames average slower than this; raise when faster. */
@@ -353,6 +455,7 @@ export const CONFIG = {
 
 export type FlightConfig = typeof CONFIG.flight;
 export type Difficulty = keyof typeof CONFIG.ai.levels;
+export type FoulSetting = 'full' | 'relaxed';
 export type AiLevel = (typeof CONFIG.ai.levels)[Difficulty];
 
 export interface TeamInfo {

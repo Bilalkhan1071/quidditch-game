@@ -1,12 +1,14 @@
 import { CONFIG, type AiLevel, type Difficulty } from '../../config';
 import { distanceOutside, type TeamId } from '../pitch';
+import { maySteer } from '../referee';
 import type { Rider, RiderCommand, World } from '../types';
-import { addScaled, dot, length, rightFrom, sub } from '../vec3';
+import { addScaled, dot, length, rightFrom, sub, vec3 } from '../vec3';
 import { idle } from '../world';
 import { beaterCommand } from './beater';
+import { seekerCommand } from './seeker';
 import { chaserCommand } from './chaser';
 import { keeperCommand } from './keeper';
-import { avoidPoles, distanceBetween } from './steering';
+import { avoidPoles, distanceBetween, flyTo } from './steering';
 
 /** What one AI rider remembers between ticks. */
 export interface Mind {
@@ -30,6 +32,11 @@ export interface Mind {
   nextBat: number;
   /** Whether to help the other Beater with this swing; null until they start one. */
   joins: boolean | null;
+  /** Seeker: when the Snitch will be noticed, the next grab, and falling for a rival's feint. */
+  spotAt: number | null;
+  nextGrab: number;
+  duped: boolean | null;
+  sawPullUp: number | null;
   /** One decision per approaching Bludger, and how long to stay hanging. */
   nextEvade: number;
   slothUntil: number;
@@ -45,7 +52,7 @@ export class Brain {
 
   commands(w: World, except: number | null, dt: number): Map<number, RiderCommand> {
     const out = new Map<number, RiderCommand>();
-    for (const r of w.riders) if (r.id !== except) out.set(r.id, this.command(w, r, dt));
+    for (const r of w.riders) if (r.id !== except && !r.benched) out.set(r.id, this.command(w, r, dt));
     return out;
   }
 
@@ -57,9 +64,13 @@ export class Brain {
     this.look(w, r, m);
 
     if (w.phase === 'kickoff') return idle(r.team === 0 ? 0 : Math.PI, 0);
-    const cmd = r.role === 'keeper' ? keeperCommand(w, r, m) : r.role === 'beater' ? beaterCommand(w, r, m) : chaserCommand(w, r, m);
+    if (w.phase === 'over' || w.phase === 'foul' || !maySteer(w, r)) return idle(r.flight.yaw, 0);
+    if (w.practice?.role === 'beater' && r.role === 'chaser') return patrol(w, r);
+    const decide = { keeper: keeperCommand, beater: beaterCommand, chaser: chaserCommand, seeker: seekerCommand }[r.role];
+    const cmd = decide(w, r, m);
     evade(w, r, m, cmd);
     avoidPoles(r, cmd, w.pitch);
+    avoidRamming(w, r, cmd);
     keepApart(w, r, cmd);
     if (r.flight.stamina < m.level.boostReserve && !r.flight.boosting) cmd.boost = false;
     return cmd;
@@ -88,13 +99,22 @@ export class Brain {
         level: CONFIG.ai.levels[this.levels[team]], think: w.rng.next() * 0.3, decide: true,
         seen: { holder: null, receiver: null, changedAt: -1 }, hoop: 0, shotRange: 30, wantCharge: 0.6, planFake: false,
         aimError: { yaw: 0, pitch: 0 }, misread: { y: 0, z: 0 }, willDive: false, bites: false, nextSteal: 0, readShot: -1,
-        nextBat: 0, joins: null, nextEvade: 0, slothUntil: 0,
+        nextBat: 0, joins: null, spotAt: null, nextGrab: 0, duped: null, sawPullUp: null, nextEvade: 0, slothUntil: 0,
       };
       m.nextBat = w.time + m.level.batEvery * w.rng.next();
       this.minds.set(id, m);
     }
     return m;
   }
+}
+
+/** Moving targets for Beater practice: easy loops up and down the pitch. */
+function patrol(w: World, r: Rider): RiderCommand {
+  const angle = w.time * 0.35 + r.slot * 2.1;
+  const y = w.pitch.hoops[0].centre.y + Math.sin(angle * 2) * 5;
+  const cmd = flyTo(w.pitch, r, vec3(Math.cos(angle) * w.pitch.halfLength * 0.35, y, Math.sin(angle) * w.pitch.halfWidth * 0.55));
+  cmd.throttle = length(r.flight.vel) > 14 ? 0 : 1;
+  return cmd;
 }
 
 /** Barrel roll or hang under the broom when a Bludger is about to arrive. */
@@ -123,6 +143,27 @@ function evade(w: World, r: Rider, m: Mind, cmd: RiderCommand): void {
       m.slothUntil = w.time + 0.8;
       cmd.sloth = true;
     }
+    return;
+  }
+}
+
+/** Swerve or climb past an opponent dead ahead: flying straight into them is Blatching. */
+function avoidRamming(w: World, r: Rider, cmd: RiderCommand): void {
+  if (r.act.bargeLeft > 0) return;
+  for (const o of w.riders) {
+    if (o.team === r.team || o.benched) continue;
+    const p = sub(o.flight.pos, r.flight.pos);
+    const v = sub(o.flight.vel, r.flight.vel);
+    const speed = length(v);
+    if (speed < 13) continue;
+    const t = -dot(p, v) / (speed * speed);
+    if (t < 0 || t > 0.7) continue;
+    const miss = addScaled(p, v, t);
+    if (length(miss) > 2.4) continue;
+    const aside = dot(miss, rightFrom(r.flight.yaw));
+    cmd.strafe = aside > 0 ? -1 : 1;
+    cmd.climb = miss.y > 0 ? -1 : 1;
+    if (t < 0.4) cmd.throttle = -1;
     return;
   }
 }

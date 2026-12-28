@@ -5,9 +5,12 @@ import { keyName, type Action } from '../input/bindings';
 import { choosePass, chooseWard, holds } from '../sim/actions';
 import { chooseVictim } from '../sim/bludger';
 import { distanceOutside } from '../sim/pitch';
+import { isAstern, limits, maySteer, stoogers } from '../sim/referee';
+import { rivalAlongside } from '../sim/snitch';
 import type { GameEvent, Rider, RiderCommand, World } from '../sim/types';
 import type { Vec3 } from '../sim/vec3';
 import { el } from './dom';
+import { FOULS } from './guide';
 
 export interface HudFrame {
   world: World;
@@ -17,12 +20,13 @@ export interface HudFrame {
   /** Drawn position of the Quaffle, which is smoother than the simulated one. */
   quaffle: THREE.Vector3;
   bludgers: readonly THREE.Vector3[];
+  snitch: THREE.Vector3;
   locked: boolean;
   fps: number;
 }
 
 const roleName = (r: Rider): string =>
-  r.role === 'keeper' ? 'Keeper' : `${r.role === 'chaser' ? 'Chaser' : 'Beater'} ${r.slot + 1}`;
+  r.role === 'keeper' ? 'Keeper' : r.role === 'seeker' ? 'Seeker' : `${r.role === 'chaser' ? 'Chaser' : 'Beater'} ${r.slot + 1}`;
 
 const distanceTo = (r: Rider, p: Vec3): number =>
   Math.hypot(p.x - r.flight.pos.x, p.y - r.flight.pos.y, p.z - r.flight.pos.z);
@@ -48,6 +52,12 @@ export class Hud {
   private readonly dodge = el('i');
   private readonly power = el('i');
   private readonly powerMeter = el('div', { className: 'power' }, el('div', { className: 'bar' }, this.power));
+  private readonly snitch = createMarker('snitch');
+  private readonly board: HTMLElement;
+  private readonly objective = el('p', { className: 'objective' });
+  /** Explains the latest foul while play is stopped. */
+  private foul = '';
+  private readonly cue = el('p', { className: 'cue' });
   private readonly banner = el('p', { className: 'banner' });
   private readonly warning = el('p', { className: 'warning' });
   private readonly hint = el('div', { className: 'hint-keys' });
@@ -66,10 +76,11 @@ export class Hud {
       return el('div', { className: `side side${i}` }, badge, el('span', {}, TEAMS[i].name), this.scores[i]);
     };
     this.banner.setAttribute('role', 'status');
+    this.board = el('div', { className: 'board' }, side(0), side(1), this.holder, this.cue);
     this.root = el('div', { className: 'hud', hidden: true },
-      this.mate, ...[this.ball, ...this.bludgers].flatMap((m) => [m.ring, m.arrow]),
+      this.mate, ...[this.ball, ...this.bludgers, this.snitch].flatMap((m) => [m.ring, m.arrow]),
       el('div', { className: 'reticle' }), this.powerMeter,
-      el('div', { className: 'board' }, side(0), side(1), this.holder),
+      this.board, this.objective,
       this.banner, this.warning,
       el('div', { className: 'dials' },
         this.position,
@@ -89,6 +100,17 @@ export class Hud {
   announce(events: readonly GameEvent[], w: World, me: Rider): void {
     for (const e of events) {
       if (e.type === 'release') this.say(w, 'Quaffle released!', 1.4);
+      else if (e.type === 'foul') {
+        const by = w.riders[e.rider];
+        const who = by.id === me.id ? 'you' : `${by.team === me.team ? 'your' : 'their'} ${roleName(by)}`;
+        this.foul = `By ${who}: ${FOULS[e.foul].what}. Penalty to the ${TEAMS[by.team === 0 ? 1 : 0].name}.`;
+        this.say(w, `${FOULS[e.foul].name}!`, CONFIG.referee.announce);
+      } else if (e.type === 'penalty') {
+        const taker = w.riders[e.taker];
+        this.say(w, taker.id === me.id ? 'Your penalty: beat the Keeper!'
+          : taker.team !== me.team && me.role === 'keeper' ? 'Save the penalty!' : `Penalty: ${taker.team === me.team ? 'your' : 'their'} ${roleName(taker)} shoots`, 2.6);
+      } else if (e.type === 'penaltyMissed') this.say(w, 'Penalty missed', 1.6);
+      else if (e.type === 'drill') this.say(w, e.success ? ['Good!', 'Nice one!', 'That’s it!'][w.practice!.done % 3] : 'Not this time', 1.2);
       else if (e.type === 'goal') {
         const scorer = e.scorer === null ? null : w.riders[e.scorer];
         const own = scorer && scorer.team !== e.team;
@@ -106,6 +128,17 @@ export class Hud {
         else if (by?.id === me.id) this.say(w, `You hit ${w.riders[e.rider].team === me.team ? 'your own' : 'their'} ${roleName(w.riders[e.rider])}!`, 1.6);
       } else if (e.type === 'bat' && (e.rider === me.id || (e.double && w.riders[e.rider].team === me.team && me.role === 'beater'))) {
         this.say(w, e.double ? 'Dopplebeater Defence!' : e.back ? 'Bludger Backbeat!' : e.clean ? 'Clean hit!' : 'Bludger hit', 1.2);
+      } else if (e.type === 'snitchSeen' && me.role === 'seeker') {
+        this.say(w, e.catchable ? 'The Snitch! Go!' : 'A glint of gold… too quick to catch yet', 2);
+      } else if (e.type === 'snitchCaught') {
+        const by = w.riders[e.rider];
+        this.say(w, `${by.id === me.id ? 'You catch' : `The ${TEAMS[by.team].name} catch`} the Snitch! 150 points`, 99);
+      } else if (e.type === 'feint') {
+        const by = w.riders[e.rider];
+        if (by.id === me.id) this.say(w, 'Wronski Feint: dive!', 1.4);
+        else if (by.team !== me.team && me.role === 'seeker') this.say(w, 'Their Seeker dives!', 1.4);
+      } else if (e.type === 'crash' && (e.rider === me.id || e.by === me.id)) {
+        this.say(w, e.rider === me.id ? 'You hit the grass!' : 'Their Seeker fell for it and crashed!', 1.8);
       } else if (e.type === 'guard' && e.rider === me.id) {
         this.say(w, `Defending your ${roleName(w.riders[e.mate])}`, 1.3);
       } else if (e.type === 'fake' && e.rider === me.id) this.say(w, 'Fake shot', 0.9);
@@ -115,7 +148,7 @@ export class Hud {
     }
   }
 
-  update({ world: w, me, command, camera, quaffle, bludgers, locked, fps }: HudFrame): void {
+  update({ world: w, me, command, camera, quaffle, bludgers, snitch, locked, fps }: HudFrame): void {
     const q = w.quaffle;
     const mine = holds(w, me);
     this.scores.forEach((s, i) => setText(s, String(w.score[i])));
@@ -129,19 +162,39 @@ export class Hud {
     this.powerMeter.hidden = !me.act.charging;
     this.power.style.transform = `scaleX(${me.act.charge})`;
 
+    const p = w.practice;
+    this.board.hidden = p !== null;
+    this.objective.hidden = p === null;
+    if (p) setText(this.objective, `${{ chaser: 'Score past the Keeper', keeper: 'Save the shots', beater: 'Bat the Bludger into a rival', seeker: 'Catch the Snitch' }[p.role]}: ${p.done} of ${p.goal}`);
+
     const counting = w.phase === 'kickoff';
     this.banner.classList.toggle('count', counting);
     setText(this.banner, counting ? String(Math.ceil(w.phaseLeft)) : w.time < this.bannerUntil ? this.message : '');
     const danger = this.markBludgers(w, me, camera, bludgers);
     this.warning.classList.toggle('danger', danger !== '' && me.stunLeft === 0);
-    setText(this.warning, me.stunLeft > 0 ? 'Out of control' : danger ? danger
+    // Give a fair chance to leave before Stooging is called.
+    const crowding = me.role === 'chaser' && w.stooging[me.team] > 0.15 && !mine && stoogers(w, me.team).includes(me);
+    const left = Math.max(0, limits(w).stoogingTime - w.stooging[me.team]);
+    this.warning.classList.toggle('foul', w.phase === 'foul');
+    setText(this.warning, w.phase === 'foul' ? this.foul
+      : me.stunLeft > 0 ? 'Out of control' : danger ? danger
+      : crowding ? `Two Chasers in the scoring area: leave it (${Math.ceil(left)})`
+      : w.phase === 'penalty' && w.penalty?.taker === me.id ? `One shot, ${Math.ceil(w.penalty.left)} s`
+      : me.act.feintLeft > 0 ? 'Dive steeply, then pull up before the grass'
       : distanceOutside(w.pitch, f.pos) > 0 ? 'You are out of bounds'
       : f.pos.y > CONFIG.pitch.softCeiling ? 'Too high: the broom won’t climb much further' : '');
 
     this.mark(this.ball, camera, quaffle, !mine);
+    const show = w.phase === 'over' ? 'hidden' : w.snitch?.show ?? 'hidden';
+    setText(this.cue, show === 'sighting' ? 'The Golden Snitch is out!' : show === 'glimpse' ? 'A glint of gold…' : '');
+    this.mark(this.snitch, camera, snitch, me.role === 'seeker' && show !== 'hidden');
+    this.ball.ring.hidden ||= p !== null && (p.role === 'beater' || p.role === 'seeker');
+    this.ball.arrow.hidden ||= p !== null && (p.role === 'beater' || p.role === 'seeker');
+    this.snitch.ring.classList.toggle('reach', distanceTo(me, snitch) < CONFIG.snitch.catchRadius + 0.6);
     const choice = mine && !me.act.charging && w.phase === 'play' ? choosePass(w, me, command) : null;
     if (me.role === 'beater') this.markBeater(w, me, command, camera);
     else this.markMate(camera, choice && choice.mate.flight.pos, choice?.kind === 'ploy' ? 'Drop' : choice?.kind === 'reverse' ? 'Reverse' : 'Pass');
+    this.hint.hidden = !maySteer(w, me);
     this.updateHint(w, me, mine, command);
     if (this.showDebug) setText(this.debug, `${Math.round(fps)} fps, ${Math.round(Math.hypot(f.vel.x, f.vel.y, f.vel.z) * 3.6)} km/h`);
     // The marker waits quietly while the Quaffle is being awarded to someone.
@@ -197,6 +250,8 @@ export class Hud {
       arrow.classList.toggle('hunting', hunting);
       ring.classList.toggle('reach', beater && distance < CONFIG.bludger.swingReach);
     });
+    // Drills use fewer Bludgers, so put unused markers away.
+    for (const { ring, arrow } of this.bludgers.slice(w.bludgers.length)) ring.hidden = arrow.hidden = true;
     if (!danger) return '';
     const key = (a: Action) => keyName(this.settings.bindings[a]);
     return `Bludger! Roll with ${key('dodgeLeft')} or ${key('dodgeRight')}, or hold ${key('sloth')} to hang`;
@@ -241,9 +296,20 @@ export class Hud {
     setText(this.mate, label);
   }
 
+  /** Warn when a grab from here would be a foul. */
+  private reachHint(w: World, me: Rider): string {
+    const { holder } = w.quaffle;
+    if (holder === null || w.riders[holder].team === me.team) return 'Reach to catch';
+    const victim = w.riders[holder];
+    const behind = w.fouls !== 'off' && distanceTo(me, victim.flight.pos) < 8 && isAstern(w, me, victim);
+    return behind ? 'Get alongside to steal: a grab from behind is a foul' : 'Reach to steal';
+  }
+
   /** What the two mouse buttons do right now, using the player's own keys. */
   private updateHint(w: World, me: Rider, mine: boolean, command: RiderCommand): void {
-    const lines: [Action, string][] = me.role === 'beater'
+    const lines: [Action, string][] = me.role === 'seeker'
+      ? [['main', 'Reach for the Snitch'], ['secondary', rivalAlongside(w, me) ? 'Shoulder the rival Seeker' : 'Wronski Feint']]
+      : me.role === 'beater'
       ? [['main', me.act.charging ? 'Release to swing' : 'Hold, then release to swing'],
         ['secondary', this.bludgerNear(w, me) ? 'Bludger Backbeat' : 'Defend a teammate']]
       : me.act.charging
@@ -253,11 +319,14 @@ export class Hud {
           ['secondary', command.behind ? 'Reverse Pass' : command.climb > 0 ? 'Drop to a teammate below' : 'Pass']]
         : me.role === 'keeper'
           ? [['main', 'Dive'], ['secondary', 'Hold for Starfish and Stick']]
-          : [['main', w.quaffle.holder === null ? 'Reach to catch' : 'Reach to steal'], ['secondary', 'Shoulder barge']];
-    const text = lines.map(([a, label]) => `${keyName(this.settings.bindings[a])}|${label}`).join('\n');
+          : [['main', this.reachHint(w, me)], ['secondary', 'Shoulder barge']];
+    // Each button and its trackpad key.
+    const b = this.settings.bindings;
+    const keys = (a: Action) => `${keyName(b[a])} or ${keyName(b[a === 'main' ? 'mainAlt' : 'secondaryAlt'])}`;
+    const text = lines.map(([a, label]) => `${keys(a)}|${label}`).join('\n');
     if (this.hint.dataset.text === text) return;
     this.hint.dataset.text = text;
-    this.hint.replaceChildren(...lines.flatMap(([a, label]) => [el('b', {}, keyName(this.settings.bindings[a])), el('span', {}, label)]));
+    this.hint.replaceChildren(...lines.flatMap(([a, label]) => [el('b', {}, keys(a)), el('span', {}, label)]));
   }
 }
 

@@ -2,10 +2,14 @@ import { CONFIG } from '../config';
 import { cancelActions } from './actions';
 import { collideWithHoops, ellipseEdge } from './pitch';
 import { looseQuaffle } from './quaffle';
+import { callFoul, limits } from './referee';
 import type { Bludger, Rider, World } from './types';
 import { add, addScaled, approach, blend, clamp, directionFrom, dot, length, scale, sub, vec3, type Vec3 } from './vec3';
 
 const B = CONFIG.bludger;
+
+/** Height of the highest row of spectators. */
+const crowdTop = CONFIG.stadium.wallHeight + CONFIG.stadium.rows * CONFIG.stadium.rowRise;
 
 export const createBludger = (pos: Vec3): Bludger => ({
   pos, vel: vec3(), target: null, retarget: 0, trackY: B.bodyHeight, struckLeft: 0, struckBy: null, prey: null,
@@ -41,7 +45,7 @@ export function stepBludgers(w: World, dt: number): void {
 
 /** Riders a Bludger may go for: not someone just hit, nor a Keeper protected while restarting. */
 const mayHunt = (w: World, r: Rider): boolean =>
-  r.stunLeft === 0 && r.stunSafe === 0 && !(w.quaffle.holder === r.id && w.quaffle.protectedFor > 0);
+  !r.benched && r.stunLeft === 0 && r.stunSafe === 0 && !(w.quaffle.holder === r.id && w.quaffle.protectedFor > 0);
 
 /** The nearest player on either team, unless a Beater is drawing the Bludger to themselves. */
 function chooseTarget(w: World, b: Bludger): number | null {
@@ -117,6 +121,9 @@ function move(w: World, b: Bludger, h: number): void {
   if (edge.distance > 0) {
     pos = addScaled(pos, edge.normal, -edge.distance);
     vel = addScaled(vel, edge.normal, -1.6 * Math.max(0, dot(vel, edge.normal)));
+    // Bumphing: a hit that goes straight into the crowd. With relaxed fouls, only if nobody was aimed at.
+    const direct = b.struckLeft > B.struckTime - limits(w).crowdTime && b.struckBy !== null;
+    if (direct && pos.y < crowdTop && (w.fouls === 'full' || b.prey === null)) callFoul(w, 'bumphing', w.riders[b.struckBy!], null);
     b.struckLeft = 0;
   }
   if (pos.y < B.radius || pos.y > hardCeiling) {
@@ -144,7 +151,7 @@ export function chooseVictim(w: World, r: Rider, yaw: number, pitch: number): Ri
   let best: Rider | null = null;
   let bestAngle: number = B.aimCone;
   for (const o of w.riders) {
-    if (o.team === r.team || o.stunLeft > 0) continue;
+    if (o.team === r.team || o.benched || o.stunLeft > 0) continue;
     const d = sub(bodyOf(o), from);
     const n = length(d);
     if (n > B.aimRange) continue;

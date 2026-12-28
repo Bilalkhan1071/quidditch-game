@@ -24,7 +24,7 @@ html, body {
 .panel {
   position: fixed;
   inset: 0 auto 0 0;
-  width: min(27rem, 100vw);
+  width: min(31rem, 100vw);
   padding: clamp(1.5rem, 6vh, 4rem) 2.25rem;
   overflow-y: auto;
   display: flex;
@@ -58,8 +58,8 @@ button.primary { background: var(--brass); border-color: var(--brass); color: va
 button.primary:hover { background: #f0c05c; }
 :focus-visible { outline: 3px solid var(--chalk); outline-offset: 2px; }
 
-fieldset { border: 0; margin: 0 0 0.8rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
-legend { padding: 0 0 0.3rem; color: var(--dim); }
+fieldset { border: 0; margin: 0 0 0.2rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+legend { float: left; width: 5.6rem; padding: 0; line-height: 2.5rem; color: var(--dim); }
 fieldset label { cursor: pointer; }
 fieldset input { position: absolute; opacity: 0; }
 fieldset span { display: block; padding: 0.35rem 0.8rem; border: 2px solid rgb(253 246 227 / 0.28); border-radius: 4px; }
@@ -122,3 +122,29 @@ button.waiting { border-color: var(--brass); color: var(--brass); }
 .mate:not([hidden]) { display: block; margin: -1.7rem 0 0 -2.5rem; width: 5rem; text-align: center; }
 .mate::after { content: ''; display: block; width: 0; margin: 2px auto 0; border: 7px solid transparent; border-top-color: var(--brass); border-bottom: 0; }
 .debug { position: absolute; right: 1rem; top: 0.75rem; font-variant-numeric: tabular-nums; }
+.cue { grid-column: 1 / -1; text-align: center; font-size: 1.35rem; font-weight: 700; color: #ffd257; text-shadow: 0 1px 4px var(--ink); }
+.ball.snitch::before { border-color: #ffd257; }
+.ball.snitch.reach::before { border-width: 7px; }
+.arrow.snitch::before { border-left-color: #ffd257; }
+
+.panel.guide { width: min(66rem, 100vw); padding-top: 2rem; }
+.roles { display: grid; grid-template-columns: 1fr 1fr; gap: 1.1rem 2.5rem; margin: 0.8rem 0; }
+.roles h2 { margin: 0; font-size: 1.7rem; line-height: 1.2; }
+.roles small { margin-left: 0.7rem; font-size: 1rem; font-weight: 500; color: var(--dim); }
+.roles dl { display: grid; grid-template-columns: 7.5rem 1fr; gap: 0.35rem 0.8rem; margin: 0.4rem 0 0; font-size: 1rem; line-height: 1.3; }
+.roles dt { display: flex; flex-wrap: wrap; gap: 0.25rem; align-content: flex-start; }
+.roles dd { margin: 0; }
+kbd { font: inherit; font-size: 0.9rem; line-height: 1.3; padding: 0 0.4rem; border: 2px solid rgb(226 171 60 / 0.7); border-radius: 3px; color: var(--brass); white-space: nowrap; }
+@media (max-width: 760px) { .roles { grid-template-columns: 1fr; } }
+
+table { border-collapse: collapse; margin-bottom: 0.6rem; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 500; }
+thead th, tbody td { text-align: right; }
+th, td { padding: 0.35rem 0; border-bottom: 1px solid rgb(253 246 227 / 0.2); }
+.total th, .total td { font-size: 1.6rem; font-weight: 700; border: 0; }
+.objective { position: absolute; top: 1.2rem; left: 50%; transform: translateX(-50%); padding: 0.3rem 1.2rem; font-size: 1.6rem; font-weight: 700; white-space: nowrap; background: rgb(16 33 31 / 0.85); border-radius: 4px; text-shadow: none; }
+.warning.foul { color: var(--chalk); max-width: 46rem; left: 50%; transform: translateX(-50%); }
+.guide h2 { margin: 0.6rem 0 0; font-size: 1.7rem; line-height: 1.2; }
+.fouls { display: grid; grid-template-columns: 7.5rem 1fr 7.5rem 1fr; gap: 0.35rem 0.8rem; margin: 0.4rem 0 1rem; font-size: 1rem; line-height: 1.3; }
+.fouls dt { color: var(--brass); font-weight: 700; }
+.fouls dd { margin: 0; }

@@ -57,7 +57,7 @@ export class RiderView {
     const [shirt, trim] = rider.role === 'keeper' ? [team.secondary, team.primary] : [team.primary, team.secondary];
     const material = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     const broom = new THREE.Mesh(broomGeometry(), material);
-    const person = new THREE.Mesh(personGeometry(shirt, trim), material);
+    const person = new THREE.Mesh(personGeometry(shirt, trim, rider.role === 'seeker' ? 0xe2ab3c : trim), material);
     this.cape = new THREE.Mesh(
       capeGeometry(),
       new THREE.MeshLambertMaterial({ color: team.primary, side: THREE.DoubleSide, flatShading: true }),
@@ -77,13 +77,18 @@ export class RiderView {
     }
     this.root.add(broom, this.body);
     this.root.rotation.order = 'YZX';
+    this.root.visible = !rider.benched;
     this.previous = this.current = poseOf(rider);
   }
 
   /** Remember the latest simulated pose. Call once after every tick. */
   capture(rider: Rider, holding: boolean): void {
+    this.root.visible = !rider.benched;
     this.previous = this.current;
     this.current = poseOf(rider);
+    const { previous: a, current: b } = this;
+    // Moved to a mark for a penalty or a drill: jump there instead of streaking across the pitch.
+    if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > CONFIG.render.snapDistance) this.previous = b;
     this.pose = armPose(rider, holding);
   }
 
@@ -172,13 +177,13 @@ function armGeometry(shirt: number, trim: number, bat: boolean): THREE.BufferGeo
   return mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)));
 }
 
-function personGeometry(primary: number, secondary: number): THREE.BufferGeometry {
+function personGeometry(primary: number, secondary: number, sash: number): THREE.BufferGeometry {
   const skin = 0xc98f6b;
   const leather = 0x4a3020;
   const parts = [
     // Torso leaning forward over the handle, with a contrasting sash.
     limb([-0.28, 0.16, 0], [0.12, 0.72, 0], 0.21, 0.23, primary),
-    limb([-0.2, 0.27, 0], [-0.13, 0.37, 0], 0.232, 0.236, secondary),
+    limb([-0.2, 0.27, 0], [-0.13, 0.37, 0], 0.232, 0.236, sash),
     limb([0.12, 0.7, 0], [0.19, 0.82, 0], 0.1, 0.09, skin),
     paint(new THREE.IcosahedronGeometry(0.17, 1).translate(0.25, 0.93, 0), skin),
     paint(new THREE.SphereGeometry(0.195, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.55).rotateZ(0.45).translate(0.21, 0.95, 0), leather),

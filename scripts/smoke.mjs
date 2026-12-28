@@ -65,6 +65,7 @@ async function scenario(name, run) {
         g.world.phase = 'play';
         for (const r of g.world.riders) if (r.id !== g.me) r.flight.pos = { x: -60 + r.id * 6, y: 3, z: 45 };
         g.world.quaffle.pos = { x: 0, y: 60, z: -30 };
+        g.world.snitch.left = 1e9;
         for (const b of g.world.bludgers) Object.assign(b, { pos: { x: -130, y: 3, z: 0 }, restLeft: 1e9 });
       });
     },
@@ -392,6 +393,120 @@ const bludger = async ({ page, check, state, shot, takeOff, place, give, wait })
   check('control comes back', (await state()).stunLeft === 0);
 };
 
+const seeker = async ({ page, check, state, shot, takeOff, place, wait, click }) => {
+  await page.getByText('Seeker', { exact: true }).click();
+  await takeOff();
+  await place(0, 30, 0, 0);
+  check('starts as a Seeker', (await state()).role === 'seeker');
+  await page.keyboard.press('KeyX');
+  await wait(80);
+  check('X on a trackpad works as the right button (feint)', (await state()).act.feintLeft > 0);
+  // Behind on points, so the catch must not win the match.
+  await page.evaluate(() => {
+    const { world: w } = window.quidditch;
+    w.score = [0, 200];
+    w.time = 400;
+    Object.assign(w.snitch, { pos: { x: 14, y: 32, z: 2 }, vel: { x: 0, y: 0, z: 0 }, show: 'sighting', left: 99, shownAt: 400 });
+    w.snitchPace = 0;
+  });
+  await wait(300);
+  check('the Snitch cue and marker show', /Snitch is out/.test(await page.locator('.cue').textContent())
+    && await page.evaluate(() => !document.querySelector('.ball.snitch').hidden));
+  await shot('snitch');
+  await page.evaluate(() => {
+    const { world: w, me } = window.quidditch;
+    const p = w.riders[me].flight.pos;
+    w.snitch.pos = { x: p.x + 1.2, y: p.y, z: p.z };
+  });
+  await page.keyboard.press('KeyZ');
+  await wait(100);
+  check('Z on a trackpad works as the left button (catch)', await page.evaluate(() => window.quidditch.world.phase === 'over'));
+  await page.getByRole('button', { name: 'Rematch' }).waitFor({ timeout: 6000 });
+  const text = await page.locator('.panel').textContent();
+  check('results show the losing catch', /You lose/.test(text) && /You caught the Snitch/.test(text) && /not enough to win/.test(text));
+  check('the mouse is free on the results screen', await page.evaluate(() => document.pointerLockElement === null));
+  await shot('results');
+  await click('Rematch');
+  await page.waitForFunction(() => window.quidditch.mode === 'playing', null, { timeout: 8000 });
+  check('rematch starts a fresh match', await page.evaluate(() => {
+    const { world: w } = window.quidditch;
+    return w.phase === 'kickoff' && w.score[0] === 0 && w.score[1] === 0 && !w.result;
+  }));
+};
+
+const guide = async ({ page, check, click, start, shot, wait }) => {
+  await click('How to play: the four positions');
+  const names = await page.locator('.roles h2').allTextContents();
+  check('the start menu guide covers all four positions', ['Chaser', 'Beater', 'Keeper', 'Seeker'].every((n, i) => names[i].startsWith(n)));
+  await shot('guide');
+  await click('Back');
+  await start();
+  await page.evaluate(() => document.exitPointerLock());
+  await wait(200);
+  await click('How to play: the four positions');
+  check('the pause menu has the guide too', await page.locator('.roles').isVisible());
+  await click('Back');
+  check('back returns to the pause menu', await page.getByRole('button', { name: 'Resume' }).isVisible());
+};
+
+const fouls = async ({ page, check, state, shot, takeOff, wait }) => {
+  await page.locator('.panel').getByText('Full', { exact: true }).click();
+  await takeOff();
+  check('the foul setting reaches the match', await page.evaluate(() => window.quidditch.world.fouls === 'full'));
+  // Leave two of our Chasers in the scoring area while a teammate has the Quaffle.
+  await page.evaluate(() => {
+    const g = window.quidditch;
+    const w = g.world;
+    const [a] = w.riders.filter((r) => r.team === 0 && r.role === 'chaser' && r.id !== g.me);
+    a.flight.pos = { x: 115, y: 30, z: -12 };
+    w.riders[g.me].flight.pos = { x: 112, y: 30, z: 12 };
+    Object.assign(w.quaffle, { holder: a.id, lastTeam: 0, heldFor: 1 });
+  });
+  await wait(500);
+  check('a warning comes before Stooging is called', /leave it/.test(await page.locator('.warning').textContent()));
+  await page.waitForFunction(() => window.quidditch.world.phase === 'foul', null, { timeout: 4000 }).catch(() => {});
+  await wait(100);
+  check('the foul is named and explained', /Stooging!/.test(await page.locator('.banner').textContent())
+    && /more than one attacking Chaser/.test(await page.locator('.warning').textContent()));
+  await shot('foul');
+  await page.waitForFunction(() => window.quidditch.world.phase === 'penalty', null, { timeout: 6000 }).catch(() => {});
+  await wait(400);
+  check('the other team gets the penalty', await page.evaluate(() => window.quidditch.world.penalty?.team === 1));
+  await shot('penalty');
+  check('sound is running, crowd included', await page.evaluate(() => {
+    const { sound } = window.quidditch;
+    return sound.running && sound.crowd.playing.size === 3 && sound.crowd.loops.murmur.gain.value > 0.1;
+  }));
+};
+
+const practice = async ({ page, check, click, shot, wait }) => {
+  for (const [role, goal] of [['Keeper', 5], ['Beater', 5], ['Seeker', 3], ['Chaser', 5]]) {
+    await page.locator('.panel').getByText(role, { exact: true }).click();
+    await click(`Practise as ${role}`);
+    await page.waitForFunction(() => window.quidditch.mode === 'playing', null, { timeout: 8000 });
+    await wait(500);
+    const text = await page.locator('.objective').textContent();
+    check(`${role} practice starts with its goal`, text.endsWith(`0 of ${goal}`), text);
+    await shot(`practice-${role.toLowerCase()}`);
+    if (role === 'Chaser') break;
+    await page.evaluate(() => document.exitPointerLock());
+    await wait(150);
+    await click('Quit to start menu');
+  }
+  // Finish the Chaser drill to see the end screen.
+  await page.evaluate(() => {
+    const { world: w } = window.quidditch;
+    w.practice.done = w.practice.goal - 1;
+    const { centre } = w.pitch.hoops[4];
+    Object.assign(w.quaffle, { holder: null, flight: 'shot', lastTeam: 0, pos: { x: centre.x - 2, y: centre.y, z: centre.z }, vel: { x: 45, y: 0, z: 0 } });
+    w.riders.find((r) => r.team === 1 && r.role === 'keeper').flight.pos = { x: 60, y: 10, z: 30 };
+  });
+  await page.getByRole('button', { name: 'Practise again' }).waitFor({ timeout: 5000 });
+  check('finishing a drill shows its result', /5 goals/.test(await page.locator('.panel').textContent()));
+  await click('Back to start menu');
+  check('and leads back to the menu', await page.getByRole('button', { name: 'Start match' }).isVisible());
+};
+
 /** A real match against live AI, left alone, to see that play flows. */
 const match = async ({ page, check, note, start, shot, wait }) => {
   await start();
@@ -399,13 +514,17 @@ const match = async ({ page, check, note, start, shot, wait }) => {
   await shot('kickoff');
   await wait(4200);
   await shot('play');
-  const before = await page.evaluate(() => window.quidditch.world.quaffle.changedAt);
+  // One Chaser may fairly carry the Quaffle for a while, so judge by whether riders and ball travel.
+  const places = () => page.evaluate(() => window.quidditch.world.riders.map((r) => r.flight.pos).concat(window.quidditch.world.quaffle.pos));
+  const before = await places();
   await wait(4000);
   const w = await page.evaluate(() => {
     const { world } = window.quidditch;
     return { phase: world.phase, changedAt: world.quaffle.changedAt, moving: world.riders.filter((r) => Math.hypot(r.flight.vel.x, r.flight.vel.z) > 3).length };
   });
-  check('AI riders play on around the player', w.changedAt > before && w.moving >= 3, `${w.moving} moving`);
+  const after = await places();
+  const travelled = after.map((p, i) => Math.hypot(p.x - before[i].x, p.y - before[i].y, p.z - before[i].z));
+  check('AI riders play on around the player', travelled.at(-1) > 2 && travelled.filter((d) => d > 5).length >= 6 && w.moving >= 3, `${w.moving} moving`);
 };
 
 const frameRate = async ({ page, check, note, start }) => {
@@ -431,7 +550,7 @@ const frameRate = async ({ page, check, note, start }) => {
 
 try {
   // A few at a time: enough to be quick without starving the pages of frames.
-  const queue = Object.entries({ flight, steering, moves, switching, pausing, settings, stadium, chaser, passing, keeper, beater, bludger, match });
+  const queue = Object.entries({ flight, steering, moves, switching, pausing, settings, stadium, chaser, passing, keeper, beater, bludger, seeker, guide, fouls, practice, match });
   await Promise.all(Array.from({ length: 6 }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) await scenario(...next);
   }));

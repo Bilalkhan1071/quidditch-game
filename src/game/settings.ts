@@ -1,4 +1,4 @@
-import { CONFIG, type Difficulty } from '../config';
+import { CONFIG, type Difficulty, type FoulSetting } from '../config';
 import { defaultBindings, parseBindings, type Bindings } from '../input/bindings';
 import type { TeamId } from '../sim/pitch';
 import type { Role } from '../sim/types';
@@ -11,14 +11,18 @@ export interface Settings {
   team: TeamId;
   role: Role;
   difficulty: Difficulty;
+  fouls: FoulSetting;
+  volume: number;
   bindings: Bindings;
 }
+
+const ROLES: readonly Role[] = ['chaser', 'beater', 'keeper', 'seeker'];
 
 const KEY = 'quidditch.settings';
 
 export const defaultSettings = (): Settings => ({
   sensitivity: 1, invertY: false, pitchScale: CONFIG.pitch.defaultScale, team: 0,
-  role: 'chaser', difficulty: 'normal', bindings: defaultBindings(),
+  role: 'chaser', difficulty: 'normal', fouls: 'relaxed', volume: CONFIG.audio.defaultVolume, bindings: defaultBindings(),
 });
 
 /** Rebuild settings from saved text, replacing anything missing or invalid. */
@@ -38,8 +42,10 @@ export function parseSettings(text: string | null): Settings {
     invertY: typeof raw.invertY === 'boolean' ? raw.invertY : d.invertY,
     pitchScale: (CONFIG.pitch.scaleOptions as readonly number[]).includes(scale) ? scale : d.pitchScale,
     team: raw.team === 1 ? 1 : 0,
-    role: raw.role === 'keeper' || raw.role === 'beater' ? raw.role : 'chaser',
+    role: ROLES.includes(raw.role as Role) ? raw.role as Role : 'chaser',
     difficulty: Object.keys(CONFIG.ai.levels).includes(raw.difficulty as string) ? raw.difficulty as Difficulty : d.difficulty,
+    fouls: raw.fouls === 'full' ? 'full' : 'relaxed',
+    volume: Number.isFinite(raw.volume) ? clamp(raw.volume as number, 0, 1) : d.volume,
     bindings: parseBindings(raw.bindings),
   };
 }
