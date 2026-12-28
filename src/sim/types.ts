@@ -1,0 +1,99 @@
+import type { FlightCommand, FlightState } from './flight';
+import type { Pitch, TeamId } from './pitch';
+import type { Rng } from './rng';
+import type { Vec3 } from './vec3';
+
+export type Role = 'chaser' | 'keeper';
+
+/** One tick of intent. People and AI produce exactly the same thing. */
+export interface RiderCommand extends FlightCommand {
+  /** Main and secondary action buttons. */
+  main: boolean;
+  secondary: boolean;
+  /** Looking over the shoulder, which turns a pass into a Reverse Pass. */
+  behind: boolean;
+}
+
+/** Timers and button memory for one rider's actions. */
+export interface ActionState {
+  mainWas: boolean;
+  secondaryWas: boolean;
+  charging: boolean;
+  /** Shot power from 0 to 1. */
+  charge: number;
+  fakeCooldown: number;
+  reachLeft: number;
+  reachCooldown: number;
+  /** One steal attempt per reach. */
+  stealTried: boolean;
+  bargeLeft: number;
+  bargeCooldown: number;
+  diveLeft: number;
+  diveCooldown: number;
+  starfishLeft: number;
+  starfishCooldown: number;
+  /** Time until this rider may touch the Quaffle again. */
+  noCatch: number;
+}
+
+export interface Rider {
+  id: number;
+  team: TeamId;
+  role: Role;
+  /** Position within the role, 0 upward. */
+  slot: number;
+  flight: FlightState;
+  act: ActionState;
+}
+
+export type ThrowKind = 'shot' | 'pass' | 'reverse' | 'ploy';
+
+export interface Quaffle {
+  pos: Vec3;
+  vel: Vec3;
+  /** Rider id, or null when loose. */
+  holder: number | null;
+  heldFor: number;
+  /** How it was last thrown; null once it is simply loose. */
+  flight: ThrowKind | null;
+  thrower: number | null;
+  receiver: number | null;
+  /** Team that touched it last. */
+  lastTeam: TeamId | null;
+  /** When it was last caught, thrown or knocked, for AI reaction times. */
+  changedAt: number;
+  /** Part way through a hoop: which one, and travelling which way along x. */
+  through: { hoop: number; direction: 1 | -1 } | null;
+  /** Waiting in the air for one team after an award. */
+  reserved: { team: TeamId; keeperOnly: boolean; left: number } | null;
+  /** Remaining time the restarting Keeper is safe from steals. */
+  protectedFor: number;
+}
+
+export type Phase = 'kickoff' | 'play' | 'goal';
+
+export type GameEvent =
+  | { type: 'release' }
+  | { type: 'goal'; team: TeamId; scorer: number | null }
+  | { type: 'restart'; team: TeamId }
+  | { type: 'out'; to: TeamId; carried: boolean }
+  | { type: 'throw'; kind: ThrowKind; rider: number }
+  | { type: 'catch' | 'steal' | 'save' | 'punch' | 'fake' | 'barge' | 'dive'; rider: number };
+
+/** Everything the simulation knows. Rendering reads this and never writes it. */
+export interface World {
+  pitch: Pitch;
+  time: number;
+  phase: Phase;
+  phaseLeft: number;
+  score: [number, number];
+  /** Team that conceded, while phase is 'goal'. */
+  conceded: TeamId | null;
+  riders: Rider[];
+  quaffle: Quaffle;
+  /** What happened during the latest tick. */
+  events: GameEvent[];
+  rng: Rng;
+}
+
+export const other = (team: TeamId): TeamId => (team === 0 ? 1 : 0);
