@@ -15,7 +15,7 @@ export class Sound {
   private wind!: GainNode;
   private windTone!: BiquadFilterNode;
   private crowd!: Crowd;
-  private hum!: GainNode;
+  private whoosh!: GainNode;
   private shimmer!: GainNode;
 
   constructor(private volume: number) {}
@@ -55,7 +55,7 @@ export class Sound {
     ease(this.windTone.frequency, 300 + pace * 1100);
     this.crowd.frame(w, dt);
     const bludger = Math.min(...w.bludgers.map((b) => length(sub(b.pos, me.flight.pos))), Infinity);
-    ease(this.hum.gain, w.phase === 'play' ? closeness(bludger, 26) * A.bludger : 0);
+    ease(this.whoosh.gain, w.phase === 'play' ? closeness(bludger, 26) * A.bludger : 0);
     const s = w.snitch;
     ease(this.shimmer.gain, s && s.show !== 'hidden' && w.phase === 'play' ? closeness(length(sub(s.pos, me.flight.pos)), 40) * A.snitch : 0);
   }
@@ -111,11 +111,12 @@ export class Sound {
     this.wind = loop(this.windTone);
     this.crowd = new Crowd(ctx, this.master);
 
-    // A Bludger drones low; the Snitch's wings shimmer high.
-    this.hum = new GainNode(ctx, { gain: 0 });
-    const drone = new OscillatorNode(ctx, { type: 'sawtooth', frequency: 62 });
-    drone.connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 260 })).connect(this.hum).connect(this.master);
-    drone.start();
+    // A Bludger whooshes, tumbling as it flies; the Snitch's wings shimmer high.
+    const rush = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: 520, Q: 1.1 });
+    this.whoosh = loop(rush);
+    const tumble = new OscillatorNode(ctx, { frequency: 7 });
+    tumble.connect(new GainNode(ctx, { gain: 260 })).connect(rush.frequency);
+    tumble.start();
     this.shimmer = new GainNode(ctx, { gain: 0 });
     const wings = new GainNode(ctx, { gain: 0.5 });
     const beat = new OscillatorNode(ctx, { frequency: 24 });
